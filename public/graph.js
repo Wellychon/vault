@@ -246,8 +246,9 @@
       alpha *= 0.986;
     }
 
-    function nodeRadius(n) {
-      return 5 + Math.min(n.visibleDegree, 8) * 0.95;
+    function nodeRadius() {
+      const screenR = Math.min(5, Math.max(3.2, 5 * Math.sqrt(cam.k)));
+      return screenR / cam.k;
     }
 
     function nodeMatchesQuery(n) {
@@ -337,9 +338,10 @@
       }
       ctx.setLineDash([]);
 
-      // 2. Nós
+      // 2. Nós (tamanho normal uniforme, sem inflar, todos brancos no modo escuro)
+      const nodeColor = palette.isLight ? '#171717' : '#FFFFFF';
       for (const n of activeNodes) {
-        const r = nodeRadius(n);
+        const r = nodeRadius();
         const isFocus = focusNode === n;
         const isNeighbor = Boolean(focusNeighbors && focusNeighbors.has(n.id));
         const isMatch = nodeMatchesQuery(n);
@@ -349,26 +351,10 @@
         else if (hasQuery && !isMatch) alphaNode = 0.14;
 
         ctx.globalAlpha = alphaNode;
-        const useTagColors = document.documentElement.classList.contains('tag-colors');
-        const color = useTagColors && n.tone >= 0 ? palette.tags[n.tone] : palette.ink2;
-
-        if (isFocus) {
-          ctx.beginPath();
-          ctx.arc(n.x, n.y, r + 5 / cam.k, 0, Math.PI * 2);
-          ctx.fillStyle = palette.isLight ? 'rgba(23, 23, 23, 0.10)' : 'rgba(236, 236, 236, 0.12)';
-          ctx.fill();
-        }
-
         ctx.beginPath();
         ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
-        ctx.fillStyle = isFocus ? palette.ink : color;
+        ctx.fillStyle = nodeColor;
         ctx.fill();
-
-        if (isFocus || isNeighbor) {
-          ctx.lineWidth = 1.4 / cam.k;
-          ctx.strokeStyle = palette.ink;
-          ctx.stroke();
-        }
       }
       ctx.globalAlpha = 1;
 
