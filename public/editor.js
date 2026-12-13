@@ -474,23 +474,202 @@
     }
 
     /* ───────── Comandos de Formatação Inline ───────── */
+    const INLINE_MERGEABLE = new Set(['STRONG', 'B', 'EM', 'I', 'U', 'DEL', 'S', 'STRIKE', 'A']);
+    const STRUCTURAL_CONTAINERS = new Set(['UL', 'OL', 'TABLE', 'THEAD', 'TBODY', 'TR', 'DETAILS']);
+
+    function getActiveRange(bodyEl) {
+      const live = getRangeIn(bodyEl);
+      if (live && !live.collapsed) return live;
+      if (savedRange && bodyEl.contains(savedRange.commonAncestorContainer)) {
+        restoreSelection();
+        return getRangeIn(bodyEl);
+      }
+      return live;
+    }
+
+    function collectSelectedTextSlices(range, root) {
+      const slices = [];
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (!node.nodeValue) continue;
+        const parent = node.parentElement;
+        if (!parent) continue;
+        if (parent.closest('pre, [contenteditable="false"]')) continue;
+        if ((parent === root || STRUCTURAL_CONTAINERS.has(parent.tagName)) && !node.nodeValue.trim()) continue;
+
+        const nr = document.createRange();
+        nr.selectNodeContents(node);
+        // Ignora nós antes do início ou a partir do fim (evita invadir o próximo <li>/bloco em triple-click)
+        if (range.compareBoundaryPoints(Range.END_TO_START, nr) >= 0) continue;
+        if (range.compareBoundaryPoints(Range.START_TO_END, nr) <= 0) continue;
+
+        const start = node === range.startContainer ? range.startOffset : 0;
+        const end = node === range.endContainer ? range.endOffset : node.nodeValue.length;
+        if (end > start) slices.push({ node, start, end });
+      }
+      return slices;
+    }
+
+    function hasMeaningfulNodes(nodes) {
+      return nodes.some((n) => (n.nodeType === 3 ? n.nodeValue.length > 0 : true));
+    }
+
+    function extractFromMark(targetNode, ancestorMark) {
+      let cur = targetNode;
+      while (cur && cur.parentNode && ancestorMark.contains(cur)) {
+        const parent = cur.parentNode;
+        const before = [];
+        const after = [];
+        let seen = false;
+        for (const child of [...parent.childNodes]) {
+          if (child === cur) { seen = true; continue; }
+          if (!seen) before.push(child);
+          else after.push(child);
+        }
+
+        const isMark = parent === ancestorMark;
+        const grand = parent.parentNode;
+        if (!grand) break;
+
+        if (hasMeaningfulNodes(before)) {
+          const leftEl = parent.cloneNode(false);
+          for (const b of before) leftEl.appendChild(b);
+          grand.insertBefore(leftEl, parent);
+        }
+
+        if (isMark) {
+          grand.insertBefore(cur, parent);
+          if (hasMeaningfulNodes(after)) {
+            const rightEl = parent.cloneNode(false);
+            for (const a of after) rightEl.appendChild(a);
+            grand.insertBefore(rightEl, parent);
+          }
+          grand.removeChild(parent);
+          break;
+        } else {
+          if (hasMeaningfulNodes(after)) {
+            const rightEl = parent.cloneNode(false);
+            for (const a of after) rightEl.appendChild(a);
+            grand.insertBefore(rightEl, parent.nextSibling);
+          }
+          cur = parent;
+        }
+      }
+      return cur;
+    }
+
+    function isolateTextSlice(slice) {
+      let { node, start, end } = slice;
+      if (end < node.nodeValue.length) node.splitText(end);
+      if (start > 0) node = node.splitText(start);
+      return node;
+    }
+
+    function unmarkNode(node, root) {
+      let guard = 0;
+      while (guard++ < 16) {
+        const mark = node.parentElement?.closest('mark');
+        if (!mark || !root.contains(mark)) break;
+        const codeEl = node.parentElement?.closest('code');
+        const target = codeEl && mark.contains(codeEl) ? codeEl : node;
+        extractFromMark(target, mark);
+      }
+    }
+
+    function normalizeMarks(root) {
+      for (const m of [...root.querySelectorAll('mark')]) {
+        if (!m.textContent) { m.remove(); continue; }
+        if (m.querySelector('p, div, ul, ol, li, h1, h2, h3, h4, h5, h6, blockquote, pre, table, details')) {
+          unwrapElement(m);
+        }
+      }
+      for (const el of [...root.querySelectorAll('strong, b, em, i:not(.box), u, del, s, strike')]) {
+        if (!el.textContent && !el.querySelector('img, br')) el.remove();
+      }
+      let changed = true;
+      let loops = 0;
+      while (changed && loops++ < 10) {
+        changed = false;
+        for (const m of [...root.querySelectorAll('mark')]) {
+          const p = m.parentElement;
+          if (!p || !root.contains(p)) continue;
+          if (p.tagName === 'MARK') {
+            unwrapElement(m);
+            changed = true;
+            continue;
+          }
+          if (INLINE_MERGEABLE.has(p.tagName)) {
+            const sig = [...p.childNodes].filter((c) => c.nodeType !== 3 || c.nodeValue.length > 0);
+            if (sig.length === 1 && sig[0] === m) {
+              const outer = m.cloneNode(false);
+              p.parentNode.insertBefore(outer, p);
+              while (m.firstChild) p.insertBefore(m.firstChild, m);
+              m.remove();
+              outer.appendChild(p);
+              changed = true;
+              continue;
+            }
+          }
+          const next = m.nextSibling;
+          if (next && next.nodeType === 1 && next.tagName === 'MARK' && (next.dataset.hl || 'neutral') === (m.dataset.hl || 'neutral')) {
+            while (next.firstChild) m.appendChild(next.firstChild);
+            next.remove();
+            changed = true;
+          }
+        }
+        // Funde wrappers inline adjacentes idênticos (ex.: <strong>a</strong><strong>b</strong>)
+        for (const el of [...root.querySelectorAll('strong, b, em, i:not(.box), u, del, s, strike')]) {
+          if (!el.parentNode || !root.contains(el)) continue;
+          const next = el.nextSibling;
+          if (next && next.nodeType === 1 && next.tagName === el.tagName && !next.classList.contains('box')) {
+            while (next.firstChild) el.appendChild(next.firstChild);
+            next.remove();
+            changed = true;
+          }
+        }
+      }
+    }
+
+    function selectBetweenNodes(firstNode, lastNode, bodyEl) {
+      if (!firstNode || !lastNode || !bodyEl.contains(firstNode) || !bodyEl.contains(lastNode)) return;
+      const nr = document.createRange();
+      if (firstNode.nodeType === 3) nr.setStart(firstNode, 0);
+      else nr.setStartBefore(firstNode);
+      if (lastNode.nodeType === 3) nr.setEnd(lastNode, lastNode.nodeValue.length);
+      else nr.setEndAfter(lastNode);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(nr);
+      savedRange = nr.cloneRange();
+    }
+
     function applyWrap(tagName, attrs = {}) {
       const bodyEl = currentEl?.querySelector('.doc-body');
       if (!bodyEl) return;
-      const r = getRangeIn(bodyEl) || savedRange;
-      if (!r || r.collapsed) return;
+      const rawRange = getActiveRange(bodyEl);
+      if (!rawRange || rawRange.collapsed) return;
+
+      const slices = collectSelectedTextSlices(rawRange, bodyEl);
+      if (!slices.length) return;
+
+      // Ajusta o range aos nós de texto reais (nunca extrai blocos como <p> ou <li>)
+      const firstBlock = getClosestBlock(slices[0].node, bodyEl);
+      const sameBlockSlices = slices.filter((s) => getClosestBlock(s.node, bodyEl) === firstBlock);
+      const r = document.createRange();
+      r.setStart(sameBlockSlices[0].node, sameBlockSlices[0].start);
+      const lastSlice = sameBlockSlices[sameBlockSlices.length - 1];
+      r.setEnd(lastSlice.node, lastSlice.end);
 
       const parentMatch = r.commonAncestorContainer.nodeType === 1
         ? r.commonAncestorContainer.closest(tagName)
         : r.commonAncestorContainer.parentElement?.closest(tagName);
 
       if (parentMatch && bodyEl.contains(parentMatch)) {
-        if (tagName === 'mark' && attrs['data-hl'] && parentMatch.dataset.hl !== attrs['data-hl']) {
-          parentMatch.dataset.hl = attrs['data-hl'];
-          scheduleSave();
-          return;
-        }
+        const firstChild = parentMatch.firstChild;
+        const lastChild = parentMatch.lastChild;
         unwrapElement(parentMatch);
+        if (firstChild && lastChild) selectBetweenNodes(firstChild, lastChild, bodyEl);
         scheduleSave();
         return;
       }
@@ -499,14 +678,13 @@
       for (const [k, v] of Object.entries(attrs)) wrapper.setAttribute(k, v);
       try {
         const frag = r.extractContents();
+        if (frag.querySelector?.('p, div, ul, ol, li, h1, h2, h3, h4, h5, h6, blockquote, pre, table, details')) {
+          r.insertNode(frag);
+          return;
+        }
         wrapper.appendChild(frag);
         r.insertNode(wrapper);
-        const sel = window.getSelection();
-        const nr = document.createRange();
-        nr.selectNodeContents(wrapper);
-        sel.removeAllRanges();
-        sel.addRange(nr);
-        savedRange = nr.cloneRange();
+        selectBetweenNodes(wrapper, wrapper, bodyEl);
         scheduleSave();
       } catch {}
     }
@@ -514,40 +692,89 @@
     function applyHighlight(hlId) {
       const bodyEl = currentEl?.querySelector('.doc-body');
       if (!bodyEl) return;
-      restoreSelection();
-      const r = getRangeIn(bodyEl);
+      const r = getActiveRange(bodyEl);
       if (!r) return;
-      if (hlId === 'clear') {
-        const existing = (r.commonAncestorContainer.nodeType === 1
-          ? r.commonAncestorContainer
-          : r.commonAncestorContainer.parentElement)?.closest('mark');
-        if (existing && bodyEl.contains(existing)) {
-          unwrapElement(existing);
-          scheduleSave();
-        }
-        return;
-      }
+
+      // Cursor sem seleção (colapsado)
       if (r.collapsed) {
+        const existing = (r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement)?.closest('mark');
+        if (hlId === 'clear') {
+          if (existing && bodyEl.contains(existing)) {
+            unwrapElement(existing);
+            normalizeMarks(bodyEl);
+            savedRange = getRangeIn(bodyEl)?.cloneRange() || null;
+            scheduleSave();
+          }
+          return;
+        }
+        if (existing && bodyEl.contains(existing)) {
+          if ((existing.dataset.hl || 'neutral') === hlId) unwrapElement(existing);
+          else existing.dataset.hl = hlId;
+          normalizeMarks(bodyEl);
+          savedRange = getRangeIn(bodyEl)?.cloneRange() || null;
+          scheduleSave();
+          return;
+        }
         const mark = document.createElement('mark');
         mark.className = 'hl';
         mark.dataset.hl = hlId;
         mark.textContent = 'texto grifado';
         r.insertNode(mark);
-        const nr = document.createRange();
-        nr.selectNodeContents(mark);
-        const sel = window.getSelection();
-        sel.removeAllRanges();
-        sel.addRange(nr);
+        selectBetweenNodes(mark, mark, bodyEl);
         scheduleSave();
         return;
       }
-      applyWrap('mark', { class: 'hl', 'data-hl': hlId });
+
+      const slices = collectSelectedTextSlices(r, bodyEl);
+      if (!slices.length) return;
+
+      // Verifica se toda a seleção já está com a mesma cor (toggle desliga grifo)
+      const nonSpaceSlices = slices.filter((s) => s.node.nodeValue.slice(s.start, s.end).trim().length > 0);
+      const checkList = nonSpaceSlices.length ? nonSpaceSlices : slices;
+      const allSameColor = hlId !== 'clear' && checkList.every((s) => {
+        const m = s.node.parentElement?.closest('mark');
+        return m && bodyEl.contains(m) && (m.dataset.hl || 'neutral') === hlId;
+      });
+      const removing = hlId === 'clear' || allSameColor;
+
+      // Isola todos os nós de texto selecionados sem nunca mexer em blocos (<p>, <ul>, <li>, etc.)
+      const textNodes = slices.map(isolateTextSlice);
+
+      for (const tn of textNodes) {
+        unmarkNode(tn, bodyEl);
+      }
+
+      if (!removing) {
+        for (const tn of textNodes) {
+          if (!bodyEl.contains(tn)) continue;
+          const codeEl = tn.parentElement?.closest('code');
+          if (codeEl && bodyEl.contains(codeEl)) {
+            if (codeEl.parentElement?.tagName === 'MARK') continue;
+            const mark = document.createElement('mark');
+            mark.className = 'hl';
+            mark.dataset.hl = hlId;
+            codeEl.parentNode.insertBefore(mark, codeEl);
+            mark.appendChild(codeEl);
+            continue;
+          }
+          const mark = document.createElement('mark');
+          mark.className = 'hl';
+          mark.dataset.hl = hlId;
+          tn.parentNode.insertBefore(mark, tn);
+          mark.appendChild(tn);
+        }
+      }
+
+      normalizeMarks(bodyEl);
+      selectBetweenNodes(textNodes[0], textNodes[textNodes.length - 1], bodyEl);
+      scheduleSave();
     }
 
     function execFormat(cmd) {
       const bodyEl = currentEl?.querySelector('.doc-body');
       if (!bodyEl) return;
-      restoreSelection();
+      const live = getRangeIn(bodyEl);
+      if (!live || live.collapsed) restoreSelection();
       bodyEl.focus();
 
       if (cmd === 'bold') { document.execCommand('bold'); scheduleSave(); }
@@ -556,10 +783,11 @@
       else if (cmd === 'strike') { document.execCommand('strikeThrough'); scheduleSave(); }
       else if (cmd === 'code') { applyWrap('code'); }
       else if (cmd === 'clear-format') {
+        applyHighlight('clear');
         document.execCommand('removeFormat');
         const r = getRangeIn(bodyEl);
-        const mark = r && (r.commonAncestorContainer.nodeType === 1 ? r.commonAncestorContainer : r.commonAncestorContainer.parentElement)?.closest('mark,code');
-        if (mark && bodyEl.contains(mark)) unwrapElement(mark);
+        const codeEl = r && (r.commonAncestorContainer.nodeType === 1 ? r.commonAncestorContainer : r.commonAncestorContainer.parentElement)?.closest('code');
+        if (codeEl && bodyEl.contains(codeEl)) unwrapElement(codeEl);
         scheduleSave();
       } else if (cmd === 'link') {
         const r = getRangeIn(bodyEl);
@@ -900,6 +1128,7 @@
           <div class="ctx-hl-row">
             <span class="ctx-hl-title">Grifo</span>
             ${HL_OPTIONS.map((h) => `<button class="hl-dot" data-ctx-hl="${h.id}" title="Inserir grifo ${h.label}"></button>`).join('')}
+            ${e.target.closest('mark') ? '<button class="hl-dot hl-clear" data-ctx-hl="clear" title="Remover grifo"><i data-lucide="x"></i></button>' : ''}
           </div>
           <div class="ctx-sep"></div>
         `}

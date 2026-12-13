@@ -1419,7 +1419,10 @@ html.tag-colors .tag-chip[data-tag-tone="7"], html.tag-colors .doc .tag[data-tag
   padding: 1px 5px;
   border-radius: 5px;
   background: var(--hl-neutral-bg);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
+.doc mark.hl:empty { display: none; }
 .doc mark.hl[data-hl="amber"] { background: var(--hl-amber-bg); }
 .doc mark.hl[data-hl="sage"] { background: var(--hl-sage-bg); }
 .doc mark.hl[data-hl="sky"] { background: var(--hl-sky-bg); }
