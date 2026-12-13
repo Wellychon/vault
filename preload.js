@@ -1,5 +1,12 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+let windowShown = false;
+const windowShownWaiters = [];
+ipcRenderer.on('vault:window-shown', () => {
+  windowShown = true;
+  while (windowShownWaiters.length) windowShownWaiters.shift()();
+});
+
 contextBridge.exposeInMainWorld('vaultApp', {
   isElectron: true,
   platform: process.platform,
@@ -9,6 +16,7 @@ contextBridge.exposeInMainWorld('vaultApp', {
   openNewWindow: (payload) => ipcRenderer.invoke('vault:new-window', payload),
   openExternalFile: (filePath) => ipcRenderer.invoke('vault:open-file', filePath),
   closeCurrentWindow: () => ipcRenderer.invoke('vault:close-window'),
+  whenWindowShown: () => (windowShown ? Promise.resolve() : new Promise((r) => windowShownWaiters.push(r))),
   getPathForFile: (file) => {
     try { return webUtils?.getPathForFile?.(file) || file?.path || ''; } catch { return ''; }
   },

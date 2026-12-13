@@ -8,10 +8,19 @@ if (nativeApp?.isElectron || /Electron/.test(navigator.userAgent)) {
 const urlParams = new URLSearchParams(location.search);
 const isDetachedWindow = urlParams.get('detached') === '1';
 const isStandbyWindow = urlParams.get('standby') === '1';
+const isColdLaunch = urlParams.get('cold') === '1';
 const initialParamNote = urlParams.get('note') || '';
 const HOME_TAB_ID = 'home';
 const GRAPH_TAB_ID = 'graph';
 let activeGraph = null;
+
+if (isColdLaunch) {
+  try {
+    const clean = new URL(location.href);
+    clean.searchParams.delete('cold');
+    history.replaceState(null, '', clean.pathname + clean.search + clean.hash);
+  } catch {}
+}
 
 const state = {
   name: '',
@@ -345,6 +354,22 @@ function toggleTagColors() {
   const next = !document.documentElement.classList.contains('tag-colors');
   setTagColors(next);
   notify(next ? 'Cores nas tags ativadas' : 'Tags em grafite neutro');
+}
+
+function toggleIntroSound() {
+  if (!window.VaultIntro) return;
+  const next = !window.VaultIntro.isSoundEnabled();
+  window.VaultIntro.setSoundEnabled(next);
+  notify(next ? 'Som de abertura ativado' : 'Som de abertura silenciado');
+}
+
+function replayIntro() {
+  if (!window.VaultIntro) return;
+  if (prefersReducedMotion()) {
+    notify('Movimento reduzido está ativo no sistema');
+    return;
+  }
+  window.VaultIntro.play();
 }
 
 function initTagColors() {
@@ -2290,6 +2315,8 @@ if (nativeApp?.onAction) {
     else if (action === 'toggle-sidebar') toggleSidebar();
     else if (action === 'toggle-wide') toggleUltraWide();
     else if (action === 'toggle-tag-colors') toggleTagColors();
+    else if (action === 'toggle-intro-sound') toggleIntroSound();
+    else if (action === 'replay-intro') replayIntro();
     else if (action === 'open-home') openHomeDashboard();
     else if (action === 'open-graph') openGraphView();
     else if (action === 'sync-warm-vault') {
@@ -2378,6 +2405,7 @@ if (nativeApp?.onAction) {
 
   if (isDetachedWindow || isStandbyWindow) {
     // Abertura instantânea para janelas soltas / pré-aquecidas (zero atraso artificial)
+    window.VaultIntro?.cleanup();
     await loadVault();
     clearLoadingState();
     restoreOpenFolders();
@@ -2388,9 +2416,19 @@ if (nativeApp?.onAction) {
     return;
   }
 
-  showLoadingPreview();
-  const minDelay = sleep(220);
-  await Promise.all([loadVault(), minDelay]);
+  const runIntro = !prefersReducedMotion() && Boolean(window.VaultIntro?.play);
+  if (runIntro) {
+    window.VaultIntro.play({
+      waitForReveal: isColdLaunch && nativeApp?.whenWindowShown ? nativeApp.whenWindowShown() : null,
+    });
+    await loadVault();
+  } else {
+    window.VaultIntro?.cleanup();
+    showLoadingPreview();
+    const minDelay = sleep(220);
+    await Promise.all([loadVault(), minDelay]);
+  }
+
   clearLoadingState();
   restoreOpenFolders();
   restoreTabsState();

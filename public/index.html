@@ -7,6 +7,18 @@
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="stylesheet" href="/vendor/notyf.min.css">
   <link rel="stylesheet" href="/style.css">
+  <link rel="modulepreload" href="/vendor/zzfx.mjs">
+  <link rel="modulepreload" href="/vendor/ogl/core/Renderer.js">
+  <link rel="modulepreload" href="/vendor/ogl/core/Program.js">
+  <link rel="modulepreload" href="/vendor/ogl/core/Mesh.js">
+  <link rel="modulepreload" href="/vendor/ogl/extras/Triangle.js">
+  <script>
+    (() => {
+      const q = new URLSearchParams(location.search);
+      const skip = q.get('detached') === '1' || q.get('standby') === '1' || matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!skip) document.documentElement.classList.add('has-intro');
+    })();
+  </script>
 </head>
 <body>
   <div class="app is-loading" id="app">
@@ -73,10 +85,10 @@
 
         <div class="tabs-track">
           <button class="tab home-tab" id="homeTabBtn" role="tab" aria-selected="false" data-tooltip="Início (⌘0)" aria-label="Início">
-            <i data-lucide="home"></i>
+            <svg class="humble-ic" viewBox="0 0 24 24" aria-hidden="true"><use href="/vendor/humbleicons.svg#home"></use></svg>
           </button>
           <button class="tab home-tab" id="graphTabBtn" role="tab" aria-selected="false" data-tooltip="Mapa de grafo (⌘G)" aria-label="Mapa de grafo">
-            <i data-lucide="waypoints"></i>
+            <svg class="humble-ic" viewBox="0 0 24 24" aria-hidden="true"><use href="/vendor/humbleicons.svg#share-alt"></use></svg>
           </button>
           <div class="tabs-scroll" id="tabsList" role="tablist" aria-label="Guias abertas"></div>
           <button class="icon-btn new-tab-btn" id="newTabBtn" data-tooltip="Nova guia (⌘T)" aria-label="Nova guia">
@@ -160,8 +172,16 @@
 
   <div class="ctx-menu" id="appCtxMenu" hidden></div>
   <div class="tab-drag-ghost" id="tabDragGhost" hidden></div>
+  <div class="intro-splash" id="introSplash" aria-hidden="true">
+    <canvas class="intro-gl" id="introGlCanvas"></canvas>
+    <canvas class="intro-canvas" id="introCanvas"></canvas>
+    <div class="intro-vfx" id="introVfx"></div>
+    <svg class="intro-fly-glyph" id="introFlyHome" viewBox="0 0 24 24"><use href="/vendor/humbleicons.svg#home"></use></svg>
+    <svg class="intro-fly-glyph is-secondary" id="introFlyGraph" viewBox="0 0 24 24"><use href="/vendor/humbleicons.svg#share-alt"></use></svg>
+  </div>
 
   <script src="/vendor/motion.js"></script>
+  <script src="/vendor/mo.umd.js"></script>
   <script src="/vendor/floating-ui.core.umd.min.js"></script>
   <script src="/vendor/floating-ui.dom.umd.min.js"></script>
   <script src="/vendor/lucide.min.js"></script>
@@ -172,6 +192,7 @@
   </script>
   <script defer src="/editor.js"></script>
   <script defer src="/graph.js"></script>
+  <script defer src="/intro.js"></script>
   <script defer src="/app.js"></script>
 </body>
 </html>

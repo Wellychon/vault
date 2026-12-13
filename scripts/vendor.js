@@ -15,6 +15,15 @@ const vendorAssets = [
   ['node_modules/@floating-ui/dom/dist/floating-ui.dom.umd.min.js', 'floating-ui.dom.umd.min.js'],
   ['node_modules/notyf/notyf.min.js', 'notyf.min.js'],
   ['node_modules/notyf/notyf.min.css', 'notyf.min.css'],
+  ['node_modules/zzfx/ZzFX.js', 'zzfx.mjs'],
+  ['node_modules/@mojs/core/dist/mo.umd.js', 'mo.umd.js'],
+  ['node_modules/humbleicons/humbleicons.svg', 'humbleicons.svg'],
+];
+
+const vendorDirs = [
+  ['node_modules/ogl/src/core', 'ogl/core'],
+  ['node_modules/ogl/src/math', 'ogl/math'],
+  ['node_modules/ogl/src/extras/Triangle.js', 'ogl/extras/Triangle.js'],
 ];
 
 const fontAssets = [
@@ -52,5 +61,14 @@ function copyGroup(entries, outDir) {
 
 console.log('Copiando bibliotecas para public/vendor/...');
 copyGroup(vendorAssets, vendorDir);
+for (const [srcRel, destRel] of vendorDirs) {
+  const src = path.join(root, srcRel);
+  const dest = path.join(vendorDir, destRel);
+  if (!fs.existsSync(src)) throw new Error(`Recurso não encontrado: ${srcRel}`);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.rmSync(dest, { recursive: true, force: true });
+  fs.cpSync(src, dest, { recursive: true });
+  console.log(`  ${path.relative(root, dest)}`);
+}
 console.log('Copiando fontes para public/fonts/...');
 copyGroup(fontAssets, fontsDir);

@@ -4,6 +4,9 @@ const fs = require('fs');
 const path = require('path');
 const { start } = require('./server');
 
+// Permite o mini som de abertura tocar imediatamente via Web Audio API no macOS.
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
 const configFile = () => path.join(app.getPath('userData'), 'config.json');
 const readConfig = () => { try { return JSON.parse(fs.readFileSync(configFile(), 'utf8')); } catch { return {}; } };
 
@@ -155,10 +158,14 @@ async function createWindow(opts = {}) {
   windows.add(w);
   w.once('ready-to-show', () => {
     w.show();
-    if (isPrimary) setTimeout(() => prepareWarmWindow().catch(() => {}), 450);
+    if (isPrimary) {
+      w.webContents.send('vault:window-shown');
+      setTimeout(() => prepareWarmWindow().catch(() => {}), 2500);
+    }
   });
 
   const params = new URLSearchParams({ winId });
+  if (isPrimary) params.set('cold', '1');
   if (opts.notePath) params.set('note', opts.notePath);
   if (opts.detached) params.set('detached', '1');
   w.loadURL(`http://127.0.0.1:${current.port}/?${params.toString()}`);
@@ -226,6 +233,8 @@ function buildMenu() {
         { type: 'separator' },
         { label: 'Modo leitura ultra-wide', accelerator: 'CmdOrCtrl+Shift+L', click: () => sendAction('toggle-wide') },
         { label: 'Cores nas tags', click: () => sendAction('toggle-tag-colors') },
+        { label: 'Som na abertura', click: () => sendAction('toggle-intro-sound') },
+        { label: 'Rever animação de abertura', click: () => sendAction('replay-intro') },
         { label: 'Fixar / desafixar barra lateral', accelerator: 'CmdOrCtrl+\\', click: () => sendAction('toggle-sidebar') },
         { type: 'separator' },
         { role: 'reload' },

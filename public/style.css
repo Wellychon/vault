@@ -322,6 +322,7 @@ body {
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
 ::selection { background: var(--mark); }
 svg.lucide { width: 15px; height: 15px; flex: none; display: block; }
+svg.humble-ic { width: 16px; height: 16px; flex: none; display: block; }
 
 .app {
   display: flex;
@@ -721,7 +722,8 @@ html.tag-colors .tag-chip[data-tag-tone="7"], html.tag-colors .doc .tag[data-tag
   width: 44px;
   padding: 0;
 }
-.tab.home-tab svg.lucide { width: 15px; height: 15px; }
+.tab.home-tab svg.lucide,
+.tab.home-tab svg.humble-ic { width: 16px; height: 16px; }
 .tabbar-right {
   display: flex;
   align-items: center;
@@ -2146,8 +2148,82 @@ html.tag-colors .tag-chip[data-tag-tone="7"], html.tag-colors .doc .tag[data-tag
   .doc h1 { font-size: 36px; }
 }
 
+/* ───────── Animação de abertura (Pouso na Barra) ───────── */
+.intro-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: var(--bg);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.has-intro .intro-splash,
+.intro-splash.is-active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+.intro-splash.is-canvas-ready {
+  background: transparent;
+}
+.intro-splash.is-revealing {
+  pointer-events: none;
+}
+.intro-gl,
+.intro-canvas,
+.intro-vfx {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.intro-vfx {
+  overflow: hidden;
+}
+.intro-fly-glyph {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--ink);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.25));
+}
+.intro-fly-glyph.is-secondary {
+  color: var(--ink-2);
+}
+@media (prefers-color-scheme: light) {
+  .intro-fly-glyph {
+    filter: drop-shadow(0 0 6px rgba(0, 0, 0, 0.14));
+  }
+}
+.app.intro-holding .workspace {
+  opacity: 0.90;
+  transform: scale(0.984) translateY(8px);
+}
+.app.intro-revealing .workspace {
+  opacity: 1;
+  transform: none;
+  transition: transform 520ms var(--ease-out), opacity 460ms var(--ease-out);
+}
+.home-tab.intro-landed {
+  animation: intro-tab-land 460ms var(--ease-out);
+}
+@keyframes intro-tab-land {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.18); color: var(--ink); }
+  100% { transform: scale(1); }
+}
+
 /* ───────── Preferência de movimento reduzido ───────── */
 @media (prefers-reduced-motion: reduce) {
+  .intro-splash { display: none !important; }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
