@@ -32,10 +32,14 @@
         </div>
 
         <div class="graph-hud graph-hud-right">
+          <button class="graph-chip graph-wand-btn" data-g-generate data-tooltip="Gerar mapa estilo Obsidian (conectar notas e organizar)" aria-label="Gerar mapa" type="button">
+            <i data-lucide="wand-sparkles"></i>
+            <span>Gerar mapa</span>
+          </button>
           <button class="graph-chip is-on" data-g-toggle="wikilink" type="button">Links</button>
           <button class="graph-chip is-on" data-g-toggle="tag" type="button">Tags</button>
+          <button class="graph-chip" data-g-toggle="semantic" type="button">Auto</button>
           <button class="graph-chip is-on" data-g-toggle="orphans" type="button">Órfãs</button>
-          ${data.layers?.semantic ? '<button class="graph-chip is-on" data-g-toggle="semantic" type="button">Vetorial</button>' : ''}
           <button class="icon-btn graph-fit-btn" data-g-fit data-tooltip="Centralizar grafo" aria-label="Centralizar grafo" type="button">
             <i data-lucide="crosshair"></i>
           </button>
@@ -61,41 +65,54 @@
     const opts = {
       wikilink: true,
       tag: true,
-      semantic: Boolean(data.layers?.semantic),
+      semantic: false,
       orphans: true,
       query: '',
     };
 
-    // Estado dos nós em espiral de ângulo áureo (determinístico e equilibrado)
-    const nodes = (data.nodes || []).map((n, idx) => {
-      const angle = idx * 2.399963229728653;
-      const dist = 36 + Math.sqrt(idx + 1) * 44;
-      const primaryTag = n.tags && n.tags.length ? n.tags[0] : null;
-      return {
-        ...n,
-        x: Math.cos(angle) * dist,
-        y: Math.sin(angle) * dist,
-        vx: 0,
-        vy: 0,
-        fx: null,
-        fy: null,
-        tone: primaryTag ? hooks.tagTone(primaryTag) : -1,
-        visibleDegree: 0,
-      };
-    });
-    const nodeById = new Map(nodes.map((n) => [n.id, n]));
+    let nodes = [];
+    let nodeById = new Map();
+    let allEdges = [];
 
-    const allEdges = (data.edges || [])
-      .map((e) => ({
-        ...e,
-        a: nodeById.get(e.source),
-        b: nodeById.get(e.target),
-      }))
-      .filter((e) => e.a && e.b);
+    function loadGraphData(graphData, { tightSeed = false, angleOffset = 0 } = {}) {
+      const list = graphData.nodes || [];
+      nodes = list.map((n, idx) => {
+        const angle = angleOffset + idx * 2.399963229728653;
+        const dist = tightSeed
+          ? 12 + Math.sqrt(idx + 1) * 18
+          : 40 + Math.sqrt(idx + 1) * 48;
+        const primaryTag = n.tags && n.tags.length ? n.tags[0] : null;
+        return {
+          ...n,
+          x: Math.cos(angle) * dist,
+          y: Math.sin(angle) * dist,
+          vx: 0,
+          vy: 0,
+          fx: null,
+          fy: null,
+          tone: primaryTag ? hooks.tagTone(primaryTag) : -1,
+          visibleDegree: 0,
+          orderIdx: idx,
+        };
+      });
+      nodeById = new Map(nodes.map((n) => [n.id, n]));
+      allEdges = (graphData.edges || [])
+        .map((e) => ({
+          ...e,
+          a: nodeById.get(e.source),
+          b: nodeById.get(e.target),
+        }))
+        .filter((e) => e.a && e.b);
+    }
+
+    loadGraphData(data);
 
     let activeNodes = [];
     let activeEdges = [];
     let adjacency = new Map();
+    let bloomStart = 0;
+    const BLOOM_MS = 950;
+    let isGenerating = false;
 
     function rebuildVisibleGraph() {
       activeEdges = allEdges.filter((e) => {
@@ -184,8 +201,8 @@
       const nCount = activeNodes.length;
       if (!nCount) return;
 
-      const repulsion = 3600;
-      const gravity = 0.022;
+      const repulsion = 4500;
+      const gravity = 0.025;
       const damping = 0.84;
 
       // Repulsão entre nós
@@ -197,7 +214,7 @@
           let dy = b.y - a.y;
           let d2 = dx * dx + dy * dy;
           if (d2 < 1) { dx = 0.5; dy = 0.5; d2 = 0.5; }
-          if (d2 > 220000) continue;
+          if (d2 > 260000) continue;
           const force = (repulsion / d2) * alpha;
           const inv = 1 / Math.sqrt(d2);
           const fx = dx * inv * force;
@@ -214,8 +231,8 @@
         const dx = e.b.x - e.a.x;
         const dy = e.b.y - e.a.y;
         const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-        const targetLen = e.type === 'wikilink' ? 112 : e.type === 'semantic' ? 130 : 148;
-        const strength = (e.type === 'wikilink' ? 0.055 : 0.024) * (e.weight || 1);
+        const targetLen = e.type === 'wikilink' ? 124 : e.type === 'semantic' ? 138 : 154;
+        const strength = (e.type === 'wikilink' ? 0.058 : e.type === 'semantic' ? 0.036 : 0.024) * (e.weight || 1);
         const f = (dist - targetLen) * strength * alpha;
         const fx = (dx / dist) * f;
         const fy = (dy / dist) * f;
@@ -234,7 +251,7 @@
           n.vy = 0;
           continue;
         }
-        const g = n.visibleDegree === 0 ? gravity * 0.72 : gravity;
+        const g = n.visibleDegree === 0 ? gravity * 0.62 : gravity;
         n.vx += -n.x * g * alpha;
         n.vy += -n.y * g * alpha;
         n.vx *= damping;
@@ -247,7 +264,7 @@
     }
 
     function nodeRadius() {
-      const screenR = Math.min(5, Math.max(3.2, 5 * Math.sqrt(cam.k)));
+      const screenR = Math.min(7.2, Math.max(4.4, 7.2 * Math.sqrt(cam.k)));
       return screenR / cam.k;
     }
 
@@ -316,19 +333,30 @@
       const focusNode = draggingNode || hovered;
       const focusNeighbors = focusNode ? adjacency.get(focusNode.id) : null;
       const hasQuery = Boolean(opts.query);
+      const bloomT = bloomStart ? Math.min(1, (performance.now() - bloomStart) / BLOOM_MS) : 1;
+      const nodeReveal = (n) => {
+        if (bloomT >= 1) return 1;
+        const total = Math.max(1, activeNodes.length);
+        const slot = (n.orderIdx || 0) / total;
+        const t = (bloomT - slot * 0.58) / 0.36;
+        return Math.max(0, Math.min(1, t));
+      };
 
       // 1. Arestas
       for (const e of activeEdges) {
+        const rev = Math.min(nodeReveal(e.a), nodeReveal(e.b));
+        if (rev <= 0.02) continue;
         const isFocusEdge = focusNode && (e.a === focusNode || e.b === focusNode);
         const matchEdge = !hasQuery || (nodeMatchesQuery(e.a) && nodeMatchesQuery(e.b));
         let alphaEdge;
-        if (focusNode) alphaEdge = isFocusEdge ? 0.72 : 0.05;
-        else if (hasQuery) alphaEdge = matchEdge ? 0.48 : 0.05;
-        else alphaEdge = e.type === 'wikilink' ? 0.24 : 0.12;
+        if (focusNode) alphaEdge = isFocusEdge ? 0.76 : 0.05;
+        else if (hasQuery) alphaEdge = matchEdge ? 0.52 : 0.05;
+        else alphaEdge = e.type === 'wikilink' ? 0.28 : e.type === 'semantic' ? 0.20 : 0.14;
+        alphaEdge *= rev;
 
         ctx.beginPath();
         ctx.setLineDash(e.type === 'tag' ? [3 / cam.k, 4 / cam.k] : []);
-        ctx.lineWidth = (isFocusEdge ? 1.5 : e.type === 'wikilink' ? 1.1 : 0.9) / cam.k;
+        ctx.lineWidth = (isFocusEdge ? 1.5 : e.type === 'wikilink' ? 1.15 : 0.95) / cam.k;
         ctx.strokeStyle = palette.isLight
           ? `rgba(23, 23, 23, ${alphaEdge})`
           : `rgba(236, 236, 236, ${alphaEdge})`;
@@ -338,9 +366,11 @@
       }
       ctx.setLineDash([]);
 
-      // 2. Nós (tamanho normal uniforme, sem inflar, todos brancos no modo escuro)
+      // 2. Nós (tamanho normal maiorzinho e uniforme, sem inflar, todos brancos no modo escuro)
       const nodeColor = palette.isLight ? '#171717' : '#FFFFFF';
       for (const n of activeNodes) {
+        const rev = nodeReveal(n);
+        if (rev <= 0.02) continue;
         const r = nodeRadius();
         const isFocus = focusNode === n;
         const isNeighbor = Boolean(focusNeighbors && focusNeighbors.has(n.id));
@@ -350,7 +380,7 @@
         if (focusNode && !isFocus && !isNeighbor) alphaNode = 0.16;
         else if (hasQuery && !isMatch) alphaNode = 0.14;
 
-        ctx.globalAlpha = alphaNode;
+        ctx.globalAlpha = alphaNode * rev;
         ctx.beginPath();
         ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
         ctx.fillStyle = nodeColor;
@@ -365,6 +395,8 @@
       ctx.textBaseline = 'top';
 
       for (const n of activeNodes) {
+        const rev = nodeReveal(n);
+        if (rev <= 0.08) continue;
         const isFocus = focusNode === n;
         const isNeighbor = Boolean(focusNeighbors && focusNeighbors.has(n.id));
         const isMatch = nodeMatchesQuery(n);
@@ -375,7 +407,7 @@
         else if (hasQuery && !isMatch) alphaLabel = 0.08;
         else if (isFocus) alphaLabel = 1;
 
-        ctx.globalAlpha = alphaLabel;
+        ctx.globalAlpha = alphaLabel * rev;
         ctx.font = `${isFocus ? '500' : '400'} ${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
         const label = n.title.length > 28 && !isFocus ? n.title.slice(0, 27) + '…' : n.title;
         const r = nodeRadius(n);
@@ -406,12 +438,17 @@
 
     function loop() {
       if (destroyed) return;
-      if (alpha > 0.008 || draggingNode) {
-        tick();
-        draw();
+      const blooming = Boolean(bloomStart && (performance.now() - bloomStart) < BLOOM_MS + 40);
+      if (bloomStart && !blooming) bloomStart = 0;
+
+      if (alpha > 0.008 || draggingNode || blooming) {
+        if (alpha > 0.008 || draggingNode) tick();
+        if (blooming && !panning && !draggingNode) fitView();
+        else draw();
         rafId = requestAnimationFrame(loop);
       } else {
         rafId = 0;
+        draw();
       }
     }
 
@@ -424,7 +461,59 @@
         return;
       }
       alpha = Math.max(alpha, nextAlpha);
-      if (!rafId) rafId = requestAnimationFrame(loop);
+      if (!rafId && !destroyed) rafId = requestAnimationFrame(loop);
+    }
+
+    async function generateObsidianMap() {
+      if (isGenerating || destroyed) return;
+      isGenerating = true;
+      const wandBtn = container.querySelector('[data-g-generate]');
+      wandBtn?.classList.add('is-generating');
+      try {
+        const fresh = hooks.onRefreshGraph ? await hooks.onRefreshGraph().catch(() => null) : null;
+        if (destroyed) return;
+
+        // Ativa todas as camadas (Links + Tags + Auto semântica) para gerar o mapa estilo Obsidian
+        opts.wikilink = true;
+        opts.tag = true;
+        opts.semantic = true;
+        opts.orphans = true;
+        container.querySelectorAll('[data-g-toggle]').forEach((btn) => {
+          btn.classList.toggle('is-on', Boolean(opts[btn.dataset.gToggle]));
+        });
+
+        // Re-semeia o grafo no núcleo com ângulo aleatório para gerar uma constelação fresca
+        const seedAngle = Math.random() * Math.PI * 2;
+        loadGraphData(fresh || data, { tightSeed: true, angleOffset: seedAngle });
+        rebuildVisibleGraph();
+
+        // Revela dos hubs mais conectados para fora (efeito timelapse do Obsidian)
+        const ranked = [...activeNodes].sort((a, b) => (b.visibleDegree - a.visibleDegree) || (b.mtime - a.mtime));
+        ranked.forEach((n, i) => { n.orderIdx = i; });
+
+        if (hooks.prefersReducedMotion()) {
+          bloomStart = 0;
+          alpha = 1;
+          for (let i = 0; i < 150; i++) tick();
+          alpha = 0;
+          fitView();
+        } else {
+          alpha = 1;
+          for (let i = 0; i < 24; i++) tick();
+          bloomStart = performance.now();
+          fitView();
+          wakeSim(0.92);
+        }
+
+        if (typeof hooks.notify === 'function') {
+          hooks.notify(`Mapa gerado · ${activeNodes.length} ${activeNodes.length === 1 ? 'nota' : 'notas'} · ${activeEdges.length} ${activeEdges.length === 1 ? 'conexão' : 'conexões'}`);
+        }
+      } finally {
+        setTimeout(() => {
+          wandBtn?.classList.remove('is-generating');
+          isGenerating = false;
+        }, 520);
+      }
     }
 
     // Eventos do canvas
@@ -533,6 +622,7 @@
       });
     });
 
+    container.querySelector('[data-g-generate]')?.addEventListener('click', generateObsidianMap);
     container.querySelector('[data-g-fit]')?.addEventListener('click', fitView);
 
     const ro = new ResizeObserver(resize);

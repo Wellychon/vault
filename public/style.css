@@ -1053,6 +1053,34 @@ html.tag-colors .tag-chip[data-tag-tone="7"], html.tag-colors .doc .tag[data-tag
   border-color: var(--line-strong);
   color: var(--ink);
 }
+.graph-wand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-elevated);
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+.graph-wand-btn:hover {
+  background: var(--active);
+  color: var(--ink);
+}
+.graph-wand-btn svg.lucide {
+  width: 13.5px;
+  height: 13.5px;
+  transition: transform var(--dur-base) var(--ease-out);
+}
+.graph-wand-btn:hover svg.lucide {
+  transform: rotate(-12deg) scale(1.06);
+}
+.graph-wand-btn.is-generating svg.lucide {
+  animation: wandPulse 0.55s var(--ease-out);
+}
+@keyframes wandPulse {
+  0% { transform: rotate(0deg) scale(1); }
+  40% { transform: rotate(-22deg) scale(1.18); }
+  100% { transform: rotate(0deg) scale(1); }
+}
 .graph-hint {
   position: absolute;
   left: 18px;

@@ -1142,7 +1142,9 @@ async function showGraphView() {
     activeGraph = window.VaultGraph.mount(inner, data, {
       tagTone,
       renderIcons,
+      notify,
       prefersReducedMotion,
+      onRefreshGraph: () => api('/api/graph'),
       onOpenNote: (notePath) => openNoteInTab(notePath),
     });
   }
