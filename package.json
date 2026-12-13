@@ -1,0 +1,27 @@
+{
+  "name": "vault",
+  "productName": "Vault",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Um vault de notas markdown, minimalista.",
+  "main": "main.js",
+  "scripts": {
+    "start": "node server.js",
+    "app": "electron .",
+    "vendor": "node scripts/vendor.js",
+    "sync-app": "node scripts/sync-app.js",
+    "build": "electron-packager . Vault --platform=darwin --arch=arm64 --out=dist --overwrite --icon=build/icon.icns --ignore='^/dist' --ignore='^/build/icon.svg'"
+  },
+  "devDependencies": {
+    "@electron/packager": "^18.3.6",
+    "@floating-ui/dom": "^1.8.0",
+    "@fontsource/instrument-serif": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/literata": "^5.3.1",
+    "@formkit/auto-animate": "^0.11.0",
+    "electron": "^33.2.1",
+    "lucide": "^1.91.0",
+    "motion": "^15.0.2",
+    "notyf": "^3.10.0"
+  }
+}

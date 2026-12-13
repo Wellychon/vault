@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bgGrad" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#242424"/>
+      <stop offset="55%" stop-color="#171717"/>
+      <stop offset="100%" stop-color="#101010"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="512" cy="430" r="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#323232" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#141414" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rimGrad" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4A4A4A" stop-opacity="0.85"/>
+      <stop offset="40%" stop-color="#2C2C2C" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#1E1E1E" stop-opacity="0.6"/>
+    </linearGradient>
+    <linearGradient id="houseGrad" x1="512" y1="270" x2="512" y2="740" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F6F6F6"/>
+      <stop offset="100%" stop-color="#D9D9D9"/>
+    </linearGradient>
+    <filter id="houseShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <!-- Base squircle macOS (grafite neutro) -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bgGrad)"/>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#glow)"/>
+  <rect x="102" y="102" width="820" height="820" rx="184" fill="none" stroke="url(#rimGrad)" stroke-width="4"/>
+
+  <!-- Casinha minimalista com arco interno (home + cofre) -->
+  <g filter="url(#houseShadow)">
+    <!-- Corpo da casinha + telhado contínuo com beiral sutil -->
+    <path
+      d="M512 274
+         C524 274 535 278.5 544 287
+         L744 468
+         C758 481 759 502 746 516
+         C734 529 714 530 700 519
+         L686 506
+         L686 680
+         C686 713 659 740 626 740
+         L398 740
+         C365 740 338 713 338 680
+         L338 506
+         L324 519
+         C310 530 290 529 278 516
+         C265 502 266 481 280 468
+         L480 287
+         C489 278.5 500 274 512 274 Z"
+      fill="url(#houseGrad)"/>
+
+    <!-- Porta em arco recortada no centro inferior -->
+    <path
+      d="M454 740
+         L454 606
+         C454 574 480 548 512 548
+         C544 548 570 574 570 606
+         L570 740 Z"
+      fill="#161616"/>
+  </g>
+</svg>

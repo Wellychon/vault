@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vault</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="stylesheet" href="/vendor/notyf.min.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app is-loading" id="app">
+    <div class="edge-trigger" id="edgeTrigger" aria-hidden="true"></div>
+
+    <aside class="sidebar" id="sidebar" aria-label="Navegação do cofre">
+      <div class="sidebar-inner">
+        <header class="side-head">
+          <span class="vault-name" id="vaultName">Vault</span>
+          <div class="side-head-actions">
+            <button class="icon-btn" id="pinSidebarBtn" data-tooltip="Desafixar barra lateral (modo retrátil)" aria-label="Fixar ou desafixar barra lateral">
+              <i data-lucide="panel-left"></i>
+            </button>
+            <button class="icon-btn" id="newBtn" data-tooltip="Nova nota (⌘N)" aria-label="Nova nota">
+              <i data-lucide="plus"></i>
+            </button>
+          </div>
+        </header>
+
+        <button class="search-trigger" id="searchBtn">
+          <span class="search-left">
+            <i data-lucide="search"></i>
+            <span>Buscar…</span>
+          </span>
+          <kbd>⌘K</kbd>
+        </button>
+
+        <nav class="tree" id="tree" aria-label="Notas">
+          <div class="skel-tree" aria-hidden="true">
+            <span class="skel-bar" style="width: 68%"></span>
+            <span class="skel-bar bright" style="width: 86%"></span>
+            <span class="skel-bar" style="width: 58%"></span>
+            <span class="skel-bar" style="width: 78%"></span>
+            <span class="skel-bar" style="width: 48%"></span>
+          </div>
+        </nav>
+
+        <div class="side-tags" id="tagsBox"></div>
+
+        <footer class="side-vault-bar">
+          <button class="vault-switcher" id="vaultSwitchBtn" aria-haspopup="menu" aria-expanded="false" data-tooltip="Trocar ou gerenciar cofres">
+            <i class="vault-chev" data-lucide="chevrons-up-down"></i>
+            <span class="vault-switcher-name" id="vaultSwitchName">Vault</span>
+          </button>
+        </footer>
+      </div>
+    </aside>
+
+    <div class="vault-popover" id="vaultPopover" role="menu" hidden>
+      <div class="vault-popover-list" id="vaultPopoverList"></div>
+      <div class="vault-popover-sep"></div>
+      <button class="vault-popover-manage" id="openManageVaultsBtn" role="menuitem">
+        <span>Gerenciar cofres…</span>
+      </button>
+    </div>
+
+    <div class="scrim" id="scrim"></div>
+
+    <main class="main" id="main">
+      <div class="tabbar" id="tabbar">
+        <button class="icon-btn mobile-menu-btn" id="mobileMenuBtn" data-tooltip="Abrir menu" aria-label="Abrir menu">
+          <i data-lucide="panel-left"></i>
+        </button>
+
+        <div class="tabs-track">
+          <button class="tab home-tab" id="homeTabBtn" role="tab" aria-selected="false" data-tooltip="Início (⌘0)" aria-label="Início">
+            <i data-lucide="home"></i>
+          </button>
+          <button class="tab home-tab" id="graphTabBtn" role="tab" aria-selected="false" data-tooltip="Mapa de grafo (⌘G)" aria-label="Mapa de grafo">
+            <i data-lucide="waypoints"></i>
+          </button>
+          <div class="tabs-scroll" id="tabsList" role="tablist" aria-label="Guias abertas"></div>
+          <button class="icon-btn new-tab-btn" id="newTabBtn" data-tooltip="Nova guia (⌘T)" aria-label="Nova guia">
+            <i data-lucide="plus"></i>
+          </button>
+        </div>
+
+        <div class="tabbar-right">
+          <button class="icon-btn wide-mode-btn" id="wideModeBtn" data-tooltip="Modo leitura ultra-wide (⌘⇧L)" aria-label="Alternar modo leitura ultra-wide">
+            <i data-lucide="move-horizontal"></i>
+          </button>
+          <button class="icon-btn top-search-btn" id="topSearchBtn" data-tooltip="Buscar nota (⌘K ou /)" aria-label="Buscar nota">
+            <i data-lucide="search"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="workspace" id="workspace">
+        <div class="topbar empty-bar" id="topbar">
+          <div class="crumbs" id="crumbs"></div>
+          <div class="actions">
+            <span class="status" id="status"></span>
+          </div>
+        </div>
+
+        <article class="page" id="page">
+          <div class="inner">
+            <div class="skel-page" aria-hidden="true">
+              <div class="skel-title"></div>
+              <div class="skel-line" style="width: 92%"></div>
+              <div class="skel-line" style="width: 84%"></div>
+              <div class="skel-line" style="width: 89%"></div>
+              <div class="skel-line" style="width: 64%"></div>
+            </div>
+          </div>
+        </article>
+
+        <aside class="doc-outline" id="docOutline" aria-label="Navegação da nota"></aside>
+        <button class="icon-btn scroll-top-btn" id="scrollTopBtn" data-tooltip="Voltar ao topo" aria-label="Voltar ao topo" hidden>
+          <i data-lucide="arrow-up"></i>
+        </button>
+      </div>
+    </main>
+  </div>
+
+  <div class="palette" id="palette" hidden>
+    <div class="palette-box">
+      <input id="paletteInput" type="text" placeholder="Buscar notas ou criar nova…" autocomplete="off" spellcheck="false">
+      <ul id="paletteList"></ul>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="vaultModal" hidden>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="vaultModalTitle">
+      <header class="modal-head">
+        <div>
+          <h2 id="vaultModalTitle">Gerenciar cofres</h2>
+          <p class="modal-sub">Importe qualquer pasta local com arquivos <code>.md</code> como um cofre.</p>
+        </div>
+        <button class="icon-btn" id="vaultModalClose" data-tooltip="Fechar" aria-label="Fechar">
+          <i data-lucide="x"></i>
+        </button>
+      </header>
+
+      <div class="vault-list" id="vaultList"></div>
+
+      <div class="vault-import">
+        <div class="vault-import-actions" id="electronImportRow">
+          <button class="btn-primary" id="pickVaultBtn">Importar pasta como cofre…</button>
+          <button class="btn-ghost" id="revealVaultBtn" hidden>Mostrar atual no Finder</button>
+        </div>
+
+        <form class="vault-path-form" id="vaultPathForm">
+          <input id="vaultPathInput" type="text" placeholder="Caminho da pasta (ex.: ~/Piena)" autocomplete="off" spellcheck="false">
+          <button class="btn-secondary" type="submit">Importar pasta</button>
+        </form>
+        <p class="vault-error" id="vaultError" hidden></p>
+      </div>
+    </div>
+  </div>
+
+  <div class="ctx-menu" id="appCtxMenu" hidden></div>
+  <div class="tab-drag-ghost" id="tabDragGhost" hidden></div>
+
+  <script src="/vendor/motion.js"></script>
+  <script src="/vendor/floating-ui.core.umd.min.js"></script>
+  <script src="/vendor/floating-ui.dom.umd.min.js"></script>
+  <script src="/vendor/lucide.min.js"></script>
+  <script src="/vendor/notyf.min.js"></script>
+  <script type="module">
+    import autoAnimate from '/vendor/auto-animate.min.mjs';
+    window.autoAnimate = autoAnimate;
+  </script>
+  <script defer src="/editor.js"></script>
+  <script defer src="/graph.js"></script>
+  <script defer src="/app.js"></script>
+</body>
+</html>
