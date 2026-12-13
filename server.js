@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
+const { buildSemanticGraph } = require('./semantic');
 
 let VAULT = '';
 let CONFIG_FILE = path.join(os.homedir(), '.vault-app-config.json');
@@ -270,207 +271,30 @@ function listVaultsPayload() {
   return { active: VAULT, vaults };
 }
 
-const GRAPH_STOPWORDS = new Set([
-  // Português
-  'para', 'como', 'mais', 'muito', 'sobre', 'entre', 'quando', 'onde', 'porque', 'ainda', 'tambem', 'entao',
-  'isso', 'essa', 'esse', 'este', 'esta', 'estes', 'estas', 'aqui', 'aqui', 'tudo', 'nada', 'cada', 'outro',
-  'outra', 'outros', 'outras', 'pode', 'podem', 'fazer', 'feito', 'feita', 'sendo', 'foram', 'eram', 'pelo',
-  'pela', 'pelos', 'pelas', 'numa', 'numas', 'neste', 'nesta', 'nesse', 'nessa', 'aquele', 'aquela', 'dele',
-  'dela', 'deles', 'delas', 'voce', 'voces', 'nosso', 'nossa', 'seus', 'suas', 'apenas', 'mesmo', 'mesma',
-  'depois', 'antes', 'agora', 'sempre', 'nunca', 'quase', 'dentro', 'fora', 'todo', 'toda', 'todos', 'todas',
-  'nota', 'notas', 'vault', 'arquivo', 'arquivos', 'texto', 'pagina', 'item', 'itens',
-  // Inglês
-  'that', 'this', 'with', 'from', 'they', 'them', 'their', 'have', 'been', 'were', 'will', 'would', 'could',
-  'should', 'about', 'into', 'over', 'after', 'before', 'between', 'under', 'also', 'just', 'only', 'more',
-  'most', 'some', 'such', 'than', 'then', 'when', 'what', 'which', 'where', 'while', 'your', 'ours', 'each',
-  'other', 'these', 'those', 'there', 'here', 'make', 'made', 'using', 'used', 'very', 'much', 'many',
-]);
+let semanticCache = { key: '', index: null };
 
-function tokenizeForGraph(text) {
-  return String(text || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`[^`]*`/g, ' ')
-    .replace(/https?:\/\/\S+/g, ' ')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length >= 4 && !/^\d+$/.test(w) && !GRAPH_STOPWORDS.has(w));
+function getSemanticIndex(force = false) {
+  const files = walk(VAULT);
+  const sig = `${VAULT}\0` + files.map((rel) => {
+    try {
+      const st = fs.statSync(path.join(VAULT, rel));
+      return `${rel}:${Math.round(st.mtimeMs)}:${st.size}`;
+    } catch {
+      return rel;
+    }
+  }).sort().join('|');
+
+  if (!force && semanticCache.index && semanticCache.key === sig) {
+    return semanticCache.index;
+  }
+  const notes = files.map(indexNote);
+  const index = buildSemanticGraph(notes, path.basename(VAULT), VAULT);
+  semanticCache = { key: sig, index };
+  return index;
 }
 
-function buildVaultGraph() {
-  const notes = walk(VAULT).map(indexNote);
-  const byKey = new Map();
-  for (const n of notes) {
-    byKey.set(n.path.replace(/\.md$/i, '').toLowerCase(), n);
-    if (!byKey.has(n.title.toLowerCase())) byKey.set(n.title.toLowerCase(), n);
-  }
-
-  const nodes = notes.map((n) => ({
-    id: n.path,
-    title: n.title,
-    folder: n.path.includes('/') ? n.path.slice(0, n.path.lastIndexOf('/')) : '',
-    tags: n.tags,
-    mtime: n.mtime,
-    degree: 0,
-  }));
-  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
-  const edges = [];
-  const seenWiki = new Set();
-
-  // 1. Conexões explícitas via [[wikilinks]]
-  for (const n of notes) {
-    for (const link of n.links) {
-      const target = byKey.get(link.toLowerCase().replace(/\.md$/i, ''));
-      if (!target || target.path === n.path) continue;
-      const key = n.path < target.path ? `${n.path}\0${target.path}` : `${target.path}\0${n.path}`;
-      if (seenWiki.has(key)) continue;
-      seenWiki.add(key);
-      edges.push({ source: n.path, target: target.path, type: 'wikilink', weight: 1 });
-      nodeMap.get(n.path).degree++;
-      nodeMap.get(target.path).degree++;
-    }
-  }
-
-  // 2. Conexões implícitas por #tags compartilhadas (opcional na UI)
-  const byTag = new Map();
-  for (const n of notes) {
-    for (const t of n.tags) {
-      if (!byTag.has(t)) byTag.set(t, []);
-      byTag.get(t).push(n.path);
-    }
-  }
-  const seenTagEdge = new Set();
-  for (const [tag, group] of byTag) {
-    if (group.length < 2 || group.length > 40) continue;
-    for (let i = 0; i < group.length; i++) {
-      for (let j = i + 1; j < group.length; j++) {
-        const a = group[i];
-        const b = group[j];
-        const pairKey = a < b ? `${a}\0${b}` : `${b}\0${a}`;
-        if (seenWiki.has(pairKey) || seenTagEdge.has(pairKey)) continue;
-        seenTagEdge.add(pairKey);
-        edges.push({ source: a, target: b, type: 'tag', tag, weight: 0.45 });
-      }
-    }
-  }
-
-  // 3. Camada semântica / descoberta automática estilo Obsidian (menções não linkadas + clusters de pasta + TF-IDF local)
-  // Preparada para ser substituída/enriquecida por embeddings de banco vetorial.
-  const seenSemantic = new Set();
-  const addSemanticEdge = (a, b, weight, reason) => {
-    if (a === b) return;
-    const pairKey = a < b ? `${a}\0${b}` : `${b}\0${a}`;
-    if (seenWiki.has(pairKey) || seenTagEdge.has(pairKey) || seenSemantic.has(pairKey)) return;
-    seenSemantic.add(pairKey);
-    edges.push({ source: a, target: b, type: 'semantic', reason, weight });
-  };
-
-  // 3a. Menções diretas ao título de outra nota no texto (sem [[ ]])
-  const titleMatchers = notes
-    .filter((n) => n.title.trim().length >= 4)
-    .map((n) => ({
-      path: n.path,
-      needle: n.title.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''),
-    }));
-  const normBodies = new Map(
-    notes.map((n) => [
-      n.path,
-      n.body.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''),
-    ])
-  );
-  for (const n of notes) {
-    const body = normBodies.get(n.path) || '';
-    for (const tm of titleMatchers) {
-      if (tm.path === n.path) continue;
-      if (body.includes(tm.needle)) {
-        addSemanticEdge(n.path, tm.path, 0.85, 'mention');
-      }
-    }
-  }
-
-  // 3b. Agrupamento estrelado por pasta (evita emaranhado, formando constelações limpas por tema)
-  const byFolder = new Map();
-  for (const nd of nodes) {
-    if (!nd.folder) continue;
-    if (!byFolder.has(nd.folder)) byFolder.set(nd.folder, []);
-    byFolder.get(nd.folder).push(nd);
-  }
-  for (const group of byFolder.values()) {
-    if (group.length < 2) continue;
-    const hub = group.find((x) => /^(index|readme|inicio|home|visao|estado)/i.test(x.title))
-      || [...group].sort((a, b) => (b.degree - a.degree) || (b.mtime - a.mtime))[0];
-    for (const member of group) {
-      if (member.id !== hub.id) addSemanticEdge(hub.id, member.id, 0.55, 'folder');
-    }
-  }
-
-  // 3c. Similaridade lexical TF-IDF local (até 2 vizinhos mais próximos por nota)
-  if (notes.length >= 2 && notes.length <= 250) {
-    const df = new Map();
-    const docFreqs = notes.map((n) => {
-      const counts = new Map();
-      const titleTokens = tokenizeForGraph(n.title);
-      const bodyTokens = tokenizeForGraph(n.body);
-      for (const w of titleTokens) counts.set(w, (counts.get(w) || 0) + 2.5);
-      for (const w of bodyTokens) counts.set(w, (counts.get(w) || 0) + 1);
-      for (const w of counts.keys()) df.set(w, (df.get(w) || 0) + 1);
-      return { path: n.path, counts };
-    });
-
-    const N = notes.length;
-    const vectors = docFreqs.map(({ path: p, counts }) => {
-      const vec = new Map();
-      let normSq = 0;
-      for (const [w, tf] of counts) {
-        const d = df.get(w) || 1;
-        if (d < 2) continue; // palavra única não conecta duas notas
-        const idf = Math.log(1 + N / d);
-        const val = tf * idf;
-        vec.set(w, val);
-        normSq += val * val;
-      }
-      return { path: p, vec, norm: Math.sqrt(normSq) };
-    });
-
-    const bestNeighbors = new Map(notes.map((n) => [n.path, []]));
-    for (let i = 0; i < vectors.length; i++) {
-      const a = vectors[i];
-      if (!a.norm) continue;
-      for (let j = i + 1; j < vectors.length; j++) {
-        const b = vectors[j];
-        if (!b.norm) continue;
-        let dot = 0;
-        const [small, big] = a.vec.size <= b.vec.size ? [a.vec, b.vec] : [b.vec, a.vec];
-        for (const [w, va] of small) {
-          const vb = big.get(w);
-          if (vb) dot += va * vb;
-        }
-        const sim = dot / (a.norm * b.norm);
-        if (sim >= 0.14) {
-          bestNeighbors.get(a.path).push({ to: b.path, sim });
-          bestNeighbors.get(b.path).push({ to: a.path, sim });
-        }
-      }
-    }
-    for (const [src, list] of bestNeighbors) {
-      list.sort((x, y) => y.sim - x.sim);
-      for (const hit of list.slice(0, 2)) {
-        addSemanticEdge(src, hit.to, Math.min(0.9, Math.max(0.35, hit.sim)), 'tfidf');
-      }
-    }
-  }
-
-  const hasSemantic = edges.some((e) => e.type === 'semantic');
-
-  return {
-    vault: path.basename(VAULT),
-    vaultPath: VAULT,
-    nodes,
-    edges,
-    layers: { wikilink: true, tag: true, semantic: hasSemantic },
-  };
+function buildVaultGraph(force = false) {
+  return getSemanticIndex(force).payload;
 }
 
 function listGlobalRecents(limit = 8) {
@@ -689,7 +513,14 @@ async function api(req, res, url) {
   }
 
   if (url.pathname === '/api/graph' && req.method === 'GET') {
-    return send(res, 200, buildVaultGraph());
+    const force = url.searchParams.get('fresh') === '1';
+    return send(res, 200, buildVaultGraph(force));
+  }
+
+  if (url.pathname === '/api/graph/search' && req.method === 'GET') {
+    const q = url.searchParams.get('q') || '';
+    const results = getSemanticIndex().search(q);
+    return send(res, 200, { query: q, results });
   }
 
   if (url.pathname === '/api/recents' && req.method === 'GET') {

@@ -1144,7 +1144,8 @@ async function showGraphView() {
       renderIcons,
       notify,
       prefersReducedMotion,
-      onRefreshGraph: () => api('/api/graph'),
+      onRefreshGraph: (fresh = false) => api(fresh ? '/api/graph?fresh=1' : '/api/graph'),
+      onSearchGraph: (q) => api('/api/graph/search?q=' + encodeURIComponent(q)),
       onOpenNote: (notePath) => openNoteInTab(notePath),
     });
   }

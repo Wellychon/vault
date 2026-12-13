@@ -990,18 +990,39 @@ html.tag-colors .tag-chip[data-tag-tone="7"], html.tag-colors .doc .tag[data-tag
   width: 100%;
   height: 100%;
 }
-.graph-hud {
+.graph-hud-bar {
   position: absolute;
-  top: 16px;
+  top: 14px;
+  left: 18px;
+  right: 18px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
   z-index: 5;
   pointer-events: none;
 }
-.graph-hud > * { pointer-events: auto; }
-.graph-hud-left { left: 18px; }
-.graph-hud-right { right: 18px; flex-wrap: wrap; justify-content: flex-end; }
+.graph-hud-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.graph-hud-group > * { pointer-events: auto; }
+.graph-hud-right { justify-content: flex-end; margin-left: auto; }
+
+.graph-bottom-left {
+  position: absolute;
+  left: 18px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  z-index: 5;
+  pointer-events: none;
+}
 
 .graph-search-pill {
   display: flex;
@@ -1017,7 +1038,7 @@ html.tag-colors .tag-chip[data-tag-tone="7"], html.tag-colors .doc .tag[data-tag
 }
 .graph-search-pill svg.lucide { width: 14px; height: 14px; }
 .graph-filter-input {
-  width: 170px;
+  width: 190px;
   border: 0;
   outline: 0;
   background: transparent;
@@ -1025,6 +1046,144 @@ html.tag-colors .tag-chip[data-tag-tone="7"], html.tag-colors .doc .tag[data-tag
   font: 400 12.5px var(--font-ui);
 }
 .graph-filter-input::placeholder { color: var(--muted); }
+.graph-search-clear {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  display: inline-grid;
+  place-items: center;
+  color: var(--muted);
+  transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
+}
+.graph-search-clear:hover { color: var(--ink); background: var(--active); }
+.graph-search-clear svg.lucide { width: 12px; height: 12px; }
+.graph-fit-btn.is-active {
+  background: var(--active);
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+/* Inspector semântico 3D (cartão flutuante grafite no canto inferior direito) */
+.graph-inspector {
+  position: absolute;
+  right: 18px;
+  bottom: 16px;
+  width: 280px;
+  max-width: calc(100% - 36px);
+  padding: 13px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--glass-bg);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid var(--line);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.36);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.graph-inspector[hidden] { display: none; }
+.gi-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.gi-title-wrap { min-width: 0; }
+.gi-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gi-sub {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gi-open-btn {
+  flex: none;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  color: var(--ink-2);
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.gi-open-btn:hover { background: var(--active); color: var(--ink); }
+.gi-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.gi-kw {
+  font-size: 11px;
+  color: var(--ink-2);
+  background: var(--bg-elevated);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+}
+.gi-sec-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.gi-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.gi-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.gi-row:hover { background: var(--hover); }
+.gi-row-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.gi-row-title {
+  font-size: 12.5px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gi-row-why {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gi-score {
+  flex: none;
+  font: 500 11px/1 var(--font-mono);
+  color: var(--ink-2);
+  background: var(--bg-elevated);
+  padding: 3px 7px;
+  border-radius: var(--radius-pill);
+}
+.gi-empty {
+  font-size: 12px;
+  color: var(--muted);
+}
 .graph-counter {
   font-size: 12px;
   color: var(--muted);
@@ -1082,12 +1241,9 @@ html.tag-colors .tag-chip[data-tag-tone="7"], html.tag-colors .doc .tag[data-tag
   100% { transform: rotate(0deg) scale(1); }
 }
 .graph-hint {
-  position: absolute;
-  left: 18px;
-  bottom: 16px;
   font-size: 11.5px;
   color: var(--muted);
-  padding: 5px 11px;
+  padding: 6px 11px;
   border-radius: var(--radius-pill);
   background: var(--glass-bg);
   backdrop-filter: blur(14px);

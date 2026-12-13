@@ -5,7 +5,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const root = path.resolve(__dirname, '..');
-const files = ['main.js', 'preload.js', 'server.js', 'package.json'];
+const files = ['main.js', 'preload.js', 'server.js', 'semantic.js', 'package.json'];
 const dirs = ['public', 'vault'];
 
 const PLIST_PATCH_PY = `
