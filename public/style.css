@@ -990,55 +990,104 @@ html.tag-colors .tag-chip[data-tag-tone="7"], html.tag-colors .doc .tag[data-tag
   width: 100%;
   height: 100%;
 }
-.graph-hud-bar {
+/* ───────── Mapa Semântico 3D (Painel lateral flutuante em grafite neutro) ───────── */
+.graph-panel-reopen {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--glass-bg);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  z-index: 6;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.graph-panel-reopen[hidden] { display: none; }
+.graph-panel-reopen:hover { background: var(--active); color: var(--ink); }
+.graph-panel-reopen svg.lucide { width: 14px; height: 14px; }
+
+.graph-panel {
   position: absolute;
   top: 14px;
-  left: 18px;
-  right: 18px;
+  left: 14px;
+  bottom: 14px;
+  width: 248px;
+  max-height: calc(100% - 28px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--glass-bg);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid var(--line);
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.42);
+  z-index: 6;
+  transition: transform var(--dur-base) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
+}
+.graph-panel.is-hidden {
+  transform: translateX(calc(-100% - 24px));
+  opacity: 0;
+  pointer-events: none;
+}
+.gp-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  z-index: 5;
-  pointer-events: none;
+  gap: 8px;
+  padding: 2px 2px 4px;
 }
-.graph-hud-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.graph-hud-group > * { pointer-events: auto; }
-.graph-hud-right { justify-content: flex-end; margin-left: auto; }
-
-.graph-bottom-left {
-  position: absolute;
-  left: 18px;
-  bottom: 16px;
+.gp-vault {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
-  z-index: 5;
-  pointer-events: none;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
 }
+.gp-vault svg.lucide { width: 14px; height: 14px; color: var(--muted); flex: none; }
+.gp-vault-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gp-icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  display: inline-grid;
+  place-items: center;
+  color: var(--muted);
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.gp-icon-btn:hover { background: var(--hover); color: var(--ink); }
+.gp-icon-btn svg.lucide { width: 14px; height: 14px; }
 
-.graph-search-pill {
+.gp-search {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-radius: var(--radius-pill);
-  background: var(--glass-bg);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  gap: 7px;
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
   border: 1px solid var(--line);
   color: var(--muted);
 }
-.graph-search-pill svg.lucide { width: 14px; height: 14px; }
+.gp-search:focus-within { border-color: var(--line-strong); }
+.gp-search svg.lucide { width: 13.5px; height: 13.5px; flex: none; }
 .graph-filter-input {
-  width: 190px;
+  width: 100%;
+  min-width: 0;
   border: 0;
   outline: 0;
   background: transparent;
@@ -1053,23 +1102,174 @@ html.tag-colors .tag-chip[data-tag-tone="7"], html.tag-colors .doc .tag[data-tag
   display: inline-grid;
   place-items: center;
   color: var(--muted);
+  flex: none;
   transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
 }
 .graph-search-clear:hover { color: var(--ink); background: var(--active); }
 .graph-search-clear svg.lucide { width: 12px; height: 12px; }
-.graph-fit-btn.is-active {
+
+.gp-layer-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.gp-mini-toggle {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 7px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.gp-mini-toggle svg.lucide { width: 11px; height: 11px; flex: none; }
+.gp-mini-toggle:hover { color: var(--ink); background: var(--hover); }
+.gp-mini-toggle.is-on {
+  background: var(--bg-elevated);
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.gp-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+.gp-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.gp-sec-title {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 2px 8px 3px;
+}
+.gp-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5.5px 9px;
+  border-radius: var(--radius-sm);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  text-align: left;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.gp-row:hover { background: var(--hover); color: var(--ink); }
+.gp-row.is-active {
   background: var(--active);
   color: var(--ink);
-  border-color: var(--line-strong);
+  font-weight: 500;
+}
+.gp-row-accent {
+  background: var(--bg-elevated);
+  color: var(--ink);
+  font-weight: 500;
+  margin-bottom: 2px;
+}
+.gp-row-accent:hover { background: var(--active); }
+.gp-row-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.gp-row-left svg.lucide {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  flex: none;
+  transition: transform var(--dur-base) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.gp-row:hover .gp-row-left svg.lucide,
+.gp-row.is-active .gp-row-left svg.lucide,
+.gp-row-accent .gp-row-left svg.lucide {
+  color: var(--ink);
+}
+.gp-row-accent.is-generating .gp-row-left svg.lucide {
+  animation: wandPulse 0.55s var(--ease-out);
+}
+.gp-row kbd {
+  flex: none;
+  font: 500 10.5px/1 var(--font-ui);
+  color: var(--muted);
+  background: var(--bg-chrome);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 3px 6px;
+}
+.gp-row.is-active kbd {
+  background: var(--bg-elevated);
+  color: var(--ink-2);
+}
+
+.gp-footer {
+  border-top: 1px solid var(--line);
+  padding-top: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.gp-cam-seg {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--radius);
+  background: var(--bg-chrome);
+  border: 1px solid var(--line);
+}
+.gp-cam-btn {
+  padding: 5px 6px;
+  border-radius: var(--radius-sm);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  text-align: center;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.gp-cam-btn:hover { color: var(--ink); }
+.gp-cam-btn.is-active {
+  background: var(--active);
+  color: var(--ink);
+}
+.gp-stats {
+  font-size: 11px;
+  color: var(--muted);
+  padding: 0 4px;
+  text-align: center;
+}
+
+@keyframes wandPulse {
+  0% { transform: rotate(0deg) scale(1); }
+  40% { transform: rotate(-22deg) scale(1.18); }
+  100% { transform: rotate(0deg) scale(1); }
 }
 
 /* Inspector semântico 3D (cartão flutuante grafite no canto inferior direito) */
 .graph-inspector {
   position: absolute;
-  right: 18px;
+  right: 16px;
   bottom: 16px;
   width: 280px;
-  max-width: calc(100% - 36px);
+  max-width: calc(100% - 32px);
   padding: 13px 14px;
   border-radius: var(--radius-lg);
   background: var(--glass-bg);
@@ -1184,77 +1384,9 @@ html.tag-colors .tag-chip[data-tag-tone="7"], html.tag-colors .doc .tag[data-tag
   font-size: 12px;
   color: var(--muted);
 }
-.graph-counter {
-  font-size: 12px;
-  color: var(--muted);
-  padding: 6px 11px;
-  border-radius: var(--radius-pill);
-  background: var(--glass-bg);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: 1px solid var(--line);
-}
-.graph-chip {
-  font-size: 12px;
-  font-weight: 500;
-  padding: 6px 12px;
-  border-radius: var(--radius-pill);
-  background: var(--glass-bg);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: 1px solid var(--line);
-  color: var(--muted);
-  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
-}
-.graph-chip:hover { color: var(--ink); background: var(--hover); }
-.graph-chip.is-on {
-  background: var(--active);
-  border-color: var(--line-strong);
-  color: var(--ink);
-}
-.graph-wand-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--bg-elevated);
-  border-color: var(--line-strong);
-  color: var(--ink);
-}
-.graph-wand-btn:hover {
-  background: var(--active);
-  color: var(--ink);
-}
-.graph-wand-btn svg.lucide {
-  width: 13.5px;
-  height: 13.5px;
-  transition: transform var(--dur-base) var(--ease-out);
-}
-.graph-wand-btn:hover svg.lucide {
-  transform: rotate(-12deg) scale(1.06);
-}
-.graph-wand-btn.is-generating svg.lucide {
-  animation: wandPulse 0.55s var(--ease-out);
-}
-@keyframes wandPulse {
-  0% { transform: rotate(0deg) scale(1); }
-  40% { transform: rotate(-22deg) scale(1.18); }
-  100% { transform: rotate(0deg) scale(1); }
-}
-.graph-hint {
-  font-size: 11.5px;
-  color: var(--muted);
-  padding: 6px 11px;
-  border-radius: var(--radius-pill);
-  background: var(--glass-bg);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid var(--line);
-  pointer-events: none;
-}
 
 @media (max-width: 760px) {
-  .graph-filter-input { width: 120px; }
-  .graph-counter, .graph-hint { display: none; }
+  .graph-panel { width: 210px; }
 }
 
 /* ───────── Home (Proposta 2: Grade de Cofres + Recentes globais) ───────── */

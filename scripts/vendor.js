@@ -17,6 +17,7 @@ const vendorAssets = [
   ['node_modules/notyf/notyf.min.css', 'notyf.min.css'],
   ['node_modules/zzfx/ZzFX.js', 'zzfx.mjs'],
   ['node_modules/@mojs/core/dist/mo.umd.js', 'mo.umd.js'],
+  ['node_modules/dynamics.js/lib/dynamics.min.js', 'dynamics.min.js'],
   ['node_modules/humbleicons/humbleicons.svg', 'humbleicons.svg'],
 ];
 

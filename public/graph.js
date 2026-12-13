@@ -1,4 +1,4 @@
-/* VaultGraph — Mapa Semântico 3D interativo (TF-IDF + 4-gram + Classical MDS 3D + Física 3D). */
+/* VaultGraph — Espaço Semântico 3D infinito (sem chão) com 4 layouts e coreografia physics via dynamics.js. */
 (function () {
   function readPalette() {
     const cs = getComputedStyle(document.documentElement);
@@ -18,46 +18,116 @@
 
   function mountGraph(container, data, hooks) {
     const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const dyn = window.dynamics || null;
 
     container.innerHTML = `
       <div class="graph-stage">
         <canvas class="graph-canvas"></canvas>
 
-        <div class="graph-hud-bar">
-          <div class="graph-hud-group graph-hud-left">
-            <div class="graph-search-pill">
-              <i data-lucide="search"></i>
-              <input type="text" class="graph-filter-input" placeholder="Buscar conceito ou nota 3D…" autocomplete="off" spellcheck="false">
-              <button class="graph-search-clear" data-g-clear-q hidden aria-label="Limpar busca" type="button"><i data-lucide="x"></i></button>
+        <!-- Botão discreto quando o painel está recolhido (H) -->
+        <button class="graph-panel-reopen" data-g-toggle-panel hidden data-tooltip="Mostrar controles (H)" aria-label="Mostrar controles" type="button">
+          <i data-lucide="panel-left-open"></i>
+          <span>Controles</span>
+        </button>
+
+        <!-- Painel lateral flutuante estilo espacial (grafite neutro) -->
+        <aside class="graph-panel" id="graphPanel" aria-label="Controles do mapa semântico 3D">
+          <div class="gp-header">
+            <div class="gp-vault">
+              <i data-lucide="box"></i>
+              <span class="gp-vault-name">${esc(data.vault || 'Vault')}</span>
+            </div>
+            <button class="gp-icon-btn" data-g-toggle-panel data-tooltip="Ocultar controles (H)" aria-label="Ocultar controles" type="button">
+              <i data-lucide="panel-left-close"></i>
+            </button>
+          </div>
+
+          <div class="gp-search">
+            <i data-lucide="search"></i>
+            <input type="text" class="graph-filter-input" placeholder="Buscar conceito…" autocomplete="off" spellcheck="false">
+            <button class="graph-search-clear" data-g-clear-q hidden aria-label="Limpar busca" type="button"><i data-lucide="x"></i></button>
+          </div>
+
+          <div class="gp-layer-row" role="group" aria-label="Camadas de conexão">
+            <button class="gp-mini-toggle is-on" data-g-toggle="semantic" data-tooltip="Conexões semânticas (vetores)" type="button">
+              <i data-lucide="sparkles"></i><span>Semântica</span>
+            </button>
+            <button class="gp-mini-toggle is-on" data-g-toggle="wikilink" data-tooltip="Wikilinks explícitos" type="button">
+              <i data-lucide="link-2"></i><span>Links</span>
+            </button>
+            <button class="gp-mini-toggle is-on" data-g-toggle="tag" data-tooltip="Tags compartilhadas" type="button">
+              <i data-lucide="tag"></i><span>Tags</span>
+            </button>
+          </div>
+
+          <div class="gp-scroll">
+            <div class="gp-section">
+              <div class="gp-sec-title">Visão</div>
+              <button class="gp-row gp-row-accent" data-g-generate type="button">
+                <span class="gp-row-left"><i data-lucide="wand-sparkles"></i><span>Gerar mapa</span></span>
+                <kbd>G</kbd>
+              </button>
+              <button class="gp-row" data-g-fit type="button">
+                <span class="gp-row-left"><i data-lucide="scan"></i><span>Mostrar grafo inteiro</span></span>
+                <kbd>F</kbd>
+              </button>
+              <button class="gp-row" data-g-reset type="button">
+                <span class="gp-row-left"><i data-lucide="rotate-ccw"></i><span>Resetar visão</span></span>
+              </button>
+            </div>
+
+            <div class="gp-section">
+              <div class="gp-sec-title">Layout</div>
+              <button class="gp-row is-active" data-g-layout="3d" type="button">
+                <span class="gp-row-left"><i data-lucide="box"></i><span>3D Semântico</span></span>
+                <kbd>1</kbd>
+              </button>
+              <button class="gp-row" data-g-layout="sphere" type="button">
+                <span class="gp-row-left"><i data-lucide="globe"></i><span>Esfera</span></span>
+                <kbd>2</kbd>
+              </button>
+              <button class="gp-row" data-g-layout="radial" type="button">
+                <span class="gp-row-left"><i data-lucide="disc"></i><span>Radial</span></span>
+                <kbd>3</kbd>
+              </button>
+              <button class="gp-row" data-g-layout="flat" type="button">
+                <span class="gp-row-left"><i data-lucide="share-2"></i><span>Plano</span></span>
+                <kbd>4</kbd>
+              </button>
+            </div>
+
+            <div class="gp-section">
+              <div class="gp-sec-title">Movimento &amp; Exibição</div>
+              <button class="gp-row" data-g-spin type="button">
+                <span class="gp-row-left"><i data-lucide="refresh-cw"></i><span>Rotação automática</span></span>
+                <kbd>R</kbd>
+              </button>
+              <button class="gp-row is-active" data-g-physics type="button">
+                <span class="gp-row-left"><i data-lucide="play"></i><span>Física 3D</span></span>
+                <kbd>Espaço</kbd>
+              </button>
+              <button class="gp-row is-active" data-g-toggle="clusters" type="button">
+                <span class="gp-row-left"><i data-lucide="layers"></i><span>Clusters semânticos</span></span>
+                <kbd>C</kbd>
+              </button>
+              <button class="gp-row is-active" data-g-toggle="orphans" type="button">
+                <span class="gp-row-left"><i data-lucide="eye"></i><span>Notas órfãs</span></span>
+              </button>
             </div>
           </div>
 
-          <div class="graph-hud-group graph-hud-right">
-            <button class="graph-chip graph-wand-btn" data-g-generate data-tooltip="Gerar mapa semântico 3D (recalcular vetores e constelações)" aria-label="Gerar mapa 3D" type="button">
-              <i data-lucide="wand-sparkles"></i>
-              <span>Gerar mapa</span>
-            </button>
-            <button class="graph-chip is-on" data-g-mode3d data-tooltip="Alternar espaço 3D / 2D" type="button">3D</button>
-            <button class="graph-chip is-on" data-g-toggle="semantic" data-tooltip="Conexões semânticas (vetores)" type="button">Semântica</button>
-            <button class="graph-chip is-on" data-g-toggle="wikilink" type="button">Links</button>
-            <button class="graph-chip is-on" data-g-toggle="tag" type="button">Tags</button>
-            <button class="graph-chip is-on" data-g-toggle="clusters" type="button">Clusters</button>
-            <button class="graph-chip is-on" data-g-toggle="orphans" type="button">Órfãs</button>
-            <button class="icon-btn graph-fit-btn" data-g-spin data-tooltip="Rotação automática 3D" aria-label="Rotação automática 3D" type="button">
-              <i data-lucide="rotate-3d"></i>
-            </button>
-            <button class="icon-btn graph-fit-btn" data-g-fit data-tooltip="Centralizar câmera 3D" aria-label="Centralizar câmera 3D" type="button">
-              <i data-lucide="crosshair"></i>
-            </button>
+          <div class="gp-footer">
+            <div class="gp-sec-title">Câmera</div>
+            <div class="gp-cam-seg" role="group" aria-label="Ângulos de câmera">
+              <button class="gp-cam-btn" data-g-cam="top" type="button">Topo</button>
+              <button class="gp-cam-btn is-active" data-g-cam="front" type="button">Frente</button>
+              <button class="gp-cam-btn" data-g-cam="side" type="button">Lado</button>
+            </div>
+            <div class="gp-stats" id="graphCounter"></div>
           </div>
-        </div>
+        </aside>
 
         <aside class="graph-inspector" id="graphInspector" hidden></aside>
-
-        <div class="graph-bottom-left">
-          <span class="graph-counter" id="graphCounter"></span>
-          <div class="graph-hint" id="graphHint">Arraste para orbitar 3D · Scroll zoom · Clique abre nota</div>
-        </div>
       </div>
     `;
     hooks.renderIcons(container);
@@ -65,13 +135,14 @@
     const stage = container.querySelector('.graph-stage');
     const canvas = container.querySelector('.graph-canvas');
     const ctx = canvas.getContext('2d');
+    const panelEl = container.querySelector('#graphPanel');
+    const reopenBtn = container.querySelector('.graph-panel-reopen');
     const filterInput = container.querySelector('.graph-filter-input');
     const clearQBtn = container.querySelector('[data-g-clear-q]');
     const counterEl = container.querySelector('#graphCounter');
     const inspectorEl = container.querySelector('#graphInspector');
-    const hintEl = container.querySelector('#graphHint');
     const spinBtn = container.querySelector('[data-g-spin]');
-    const mode3dBtn = container.querySelector('[data-g-mode3d]');
+    const physicsBtn = container.querySelector('[data-g-physics]');
 
     let palette = readPalette();
     const lightMedia = window.matchMedia('(prefers-color-scheme: light)');
@@ -80,42 +151,82 @@
     window.addEventListener('vault:tag-colors-change', onThemeChange);
 
     const opts = {
-      is3D: true,
+      layout: '3d', // '3d' | 'sphere' | 'radial' | 'flat'
       wikilink: true,
       tag: true,
       semantic: true,
       clusters: true,
       orphans: true,
       spin: false,
+      physics: true,
+      panelHidden: false,
       query: '',
     };
+
+    // Poeira estelar 3D ultra-sutil (dá noção de espaço infinito sem chão nem grades)
+    const ambientDust = Array.from({ length: 78 }, (_, i) => {
+      const phi = Math.acos(1 - 2 * ((i + 0.5) / 78));
+      const theta = i * 2.399963229728653 * 3.1;
+      const rad = 340 + (i % 7) * 85;
+      return {
+        x: Math.sin(phi) * Math.cos(theta) * rad,
+        y: Math.cos(phi) * rad,
+        z: Math.sin(phi) * Math.sin(theta) * rad,
+        size: 0.7 + (i % 3) * 0.35,
+        alpha: 0.06 + (i % 4) * 0.025,
+      };
+    });
 
     let nodes = [];
     let nodeById = new Map();
     let allEdges = [];
     let clusters = [];
-    let semanticMatches = new Map(); // id -> { score, matchedTerms }
+    let semanticMatches = new Map();
     let searchTimer = null;
 
-    function loadGraphData(graphData, { bloomFromCore = false, jitter = 0 } = {}) {
+    // Estado de animação coreografada por dynamics.js
+    const morph = {
+      active: false,
+      startTime: 0,
+      duration: 1150,
+      swirl: 0,
+      edgeDraw: 1,
+      curve: null,
+      edgeCurve: null,
+    };
+
+    function buildCurve(kind) {
+      if (dyn) {
+        if (kind === 'generate') {
+          return dyn.spring({ frequency: 235, friction: 265, anticipationSize: 210, anticipationStrength: 340 });
+        }
+        if (kind === 'morph') {
+          return dyn.spring({ frequency: 210, friction: 300, anticipationSize: 110, anticipationStrength: 210 });
+        }
+        if (kind === 'gravity') {
+          return dyn.gravity({ bounciness: 220, elasticity: 210 });
+        }
+      }
+      return (t) => 1 - Math.pow(1 - t, 3);
+    }
+
+    function loadGraphData(graphData) {
       const list = graphData.nodes || [];
       nodes = list.map((n, idx) => {
         const ax = Number.isFinite(n.x3) ? n.x3 : Math.cos(idx * 2.3999) * (60 + idx * 18);
         const ay = Number.isFinite(n.y3) ? n.y3 : Math.sin(idx * 2.3999) * (60 + idx * 18);
         const az = Number.isFinite(n.z3) ? n.z3 : Math.sin(idx * 1.618) * 70;
-        const jx = jitter ? (Math.random() - 0.5) * jitter : 0;
-        const jy = jitter ? (Math.random() - 0.5) * jitter : 0;
-        const jz = jitter ? (Math.random() - 0.5) * jitter : 0;
         return {
           ...n,
           ax, ay, az,
-          x: bloomFromCore ? ax * 0.08 + jx : ax + jx,
-          y: bloomFromCore ? ay * 0.08 + jy : ay + jy,
-          z: bloomFromCore ? az * 0.08 + jz : az + jz,
+          tx: ax, ty: ay, tz: az,
+          sx0: ax, sy0: ay, sz0: az,
+          x: ax, y: ay, z: az,
           vx: 0, vy: 0, vz: 0,
           fx: null, fy: null, fz: null,
           visibleDegree: 0,
-          orderIdx: idx,
+          delayMs: 0,
+          swirlDir: idx % 2 === 0 ? 1 : -1,
           proj: null,
         };
       });
@@ -135,8 +246,6 @@
     let activeNodes = [];
     let activeEdges = [];
     let adjacency = new Map();
-    let bloomStart = 0;
-    const BLOOM_MS = 1050;
     let isGenerating = false;
 
     function rebuildVisibleGraph() {
@@ -164,44 +273,184 @@
       activeEdges = activeEdges.filter((e) => visibleSet.has(e.a.id) && visibleSet.has(e.b.id));
 
       if (counterEl) {
-        const clusterPart = opts.clusters && clusters.length > 1 ? ` · ${clusters.length} clusters` : '';
-        counterEl.textContent = `${activeNodes.length} ${activeNodes.length === 1 ? 'nó' : 'nós'} · ${activeEdges.length} ${activeEdges.length === 1 ? 'conexão' : 'conexões'}${clusterPart}`;
+        const clPart = clusters.length > 1 ? ` · ${clusters.length} clusters` : '';
+        counterEl.textContent = `${activeNodes.length} ${activeNodes.length === 1 ? 'nó' : 'nós'} · ${activeEdges.length} ${activeEdges.length === 1 ? 'conexão' : 'conexões'}${clPart}`;
       }
     }
 
-    // Câmera 3D esférica com alvo interpolado e inércia suave
+    // Calcula coordenadas-alvo para os 4 layouts reais (3D Semântico, Esfera, Radial, Plano)
+    function computeLayoutTargets(mode, { randomRotate = false } = {}) {
+      const list = activeNodes.length ? activeNodes : nodes;
+      const count = list.length;
+      if (!count) return;
+
+      const rot = randomRotate ? Math.random() * Math.PI * 2 : 0;
+      const cr = Math.cos(rot);
+      const sr = Math.sin(rot);
+
+      if (mode === '3d') {
+        for (const n of list) {
+          const rx = n.ax * cr - n.az * sr;
+          const rz = n.ax * sr + n.az * cr;
+          n.tx = rx;
+          n.ty = n.ay;
+          n.tz = rz;
+        }
+        return;
+      }
+
+      if (mode === 'flat') {
+        for (const n of list) {
+          const rx = n.ax * cr - n.az * sr;
+          n.tx = rx;
+          n.ty = n.ay;
+          n.tz = 0;
+        }
+        return;
+      }
+
+      if (mode === 'sphere') {
+        // Esfera Fibonacci agrupada por cluster semântico (continentes temáticos no globo 3D)
+        const ordered = [...list].sort((a, b) => (a.cluster - b.cluster) || (b.visibleDegree - a.visibleDegree));
+        const R = Math.min(280, Math.max(155, 115 + Math.sqrt(count) * 26));
+        const golden = Math.PI * (3 - Math.sqrt(5));
+        ordered.forEach((n, i) => {
+          const yNorm = count === 1 ? 0 : 1 - (2 * (i + 0.5)) / count;
+          const ringR = Math.sqrt(Math.max(0, 1 - yNorm * yNorm));
+          const theta = rot + golden * i;
+          n.tx = Math.cos(theta) * ringR * R;
+          n.ty = yNorm * R;
+          n.tz = Math.sin(theta) * ringR * R;
+        });
+        return;
+      }
+
+      if (mode === 'radial') {
+        // Camadas orbitais concêntricas em 3D: hubs no núcleo, vizinhos no meio, periferia fora
+        const ranked = [...list].sort((a, b) => (b.visibleDegree - a.visibleDegree) || (a.cluster - b.cluster));
+        const rings = Math.max(2, Math.min(5, Math.ceil(Math.sqrt(count / 2))));
+        const stepR = Math.min(115, Math.max(78, 220 / rings));
+        ranked.forEach((n, i) => {
+          if (i === 0 && count > 2) {
+            n.tx = 0; n.ty = 0; n.tz = 0;
+            return;
+          }
+          const ring = Math.min(rings, Math.floor((i / count) * rings) + 1);
+          const angle = rot + i * 2.399963229728653;
+          const r = ring * stepR;
+          const tiltZ = Math.sin(angle * 2 + ring) * (stepR * 0.42);
+          n.tx = Math.cos(angle) * r;
+          n.ty = Math.sin(angle) * r;
+          n.tz = tiltZ;
+        });
+      }
+    }
+
+    // Dispara transição coreografada com dynamics.js (anticipation spring + vórtice 3D)
+    function startDynamicsMorph(kind = 'morph', { fromCore = false } = {}) {
+      const list = activeNodes.length ? activeNodes : nodes;
+      if (hooks.prefersReducedMotion()) {
+        for (const n of list) {
+          n.x = n.tx; n.y = n.ty; n.z = n.tz;
+          n.vx = n.vy = n.vz = 0;
+        }
+        morph.active = false;
+        morph.edgeDraw = 1;
+        draw();
+        return;
+      }
+
+      const ranked = [...list].sort((a, b) => (b.visibleDegree - a.visibleDegree) || (a.cluster - b.cluster));
+      const maxStagger = Math.min(340, ranked.length * 16);
+      ranked.forEach((n, i) => {
+        if (fromCore) {
+          // Núcleo comprimido com leve espiral para implodir e florescer em 3D
+          const ang = i * 2.3999;
+          n.sx0 = Math.cos(ang) * 14;
+          n.sy0 = Math.sin(ang) * 14;
+          n.sz0 = Math.sin(ang * 1.7) * 14;
+        } else {
+          n.sx0 = n.x;
+          n.sy0 = n.y;
+          n.sz0 = n.z;
+        }
+        n.vx = n.vy = n.vz = 0;
+        n.delayMs = ranked.length > 1 ? (i / (ranked.length - 1)) * maxStagger : 0;
+      });
+
+      morph.active = true;
+      morph.startTime = performance.now();
+      morph.duration = kind === 'generate' ? 1280 : 940;
+      morph.swirl = kind === 'generate' ? 1.35 : 0.45;
+      morph.edgeDraw = kind === 'generate' ? 0 : 1;
+      morph.curve = buildCurve(kind);
+      morph.edgeCurve = buildCurve('gravity');
+      alpha = 0;
+      ensureLoop();
+    }
+
+    // Câmera 3D esférica com suporte a dynamics.animate() para voos e presets
     let width = 800;
     let height = 500;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     const cam = {
-      yaw: 0.52,
-      pitch: 0.34,
+      yaw: 0.48,
+      pitch: 0.28,
       dist: 520,
       tx: 0, ty: 0, tz: 0,
-      // Alvos de animação suave (fly-to / fit / 2D-3D)
-      goalYaw: null,
-      goalPitch: null,
-      goalDist: null,
-      goalTx: null, goalTy: null, goalTz: null,
       vYaw: 0,
       vPitch: 0,
-      fov: 620,
+      fov: 640,
     };
+
+    function animateCameraTo(target, duration = 880) {
+      if (dyn) dyn.stop(cam);
+      cam.vYaw = 0;
+      cam.vPitch = 0;
+
+      if (hooks.prefersReducedMotion() || !dyn) {
+        Object.assign(cam, target);
+        draw();
+        return;
+      }
+
+      // Garante menor arco angular em yaw
+      if (target.yaw !== undefined) {
+        let diff = (target.yaw - cam.yaw) % (Math.PI * 2);
+        if (diff > Math.PI) diff -= Math.PI * 2;
+        if (diff < -Math.PI) diff += Math.PI * 2;
+        target = { ...target, yaw: cam.yaw + diff };
+      }
+
+      dyn.animate(cam, target, {
+        type: dyn.spring,
+        frequency: 170,
+        friction: 365,
+        duration,
+        change: () => { if (!destroyed) draw(); },
+        complete: () => { if (!destroyed) draw(); },
+      });
+    }
 
     function getCameraBasis() {
       const cy = Math.cos(cam.yaw);
       const sy = Math.sin(cam.yaw);
       const cp = Math.cos(cam.pitch);
       const sp = Math.sin(cam.pitch);
-      // Vetores ortonormais da câmera: right, up, forward (olhando da câmera para o target)
-      const right = { x: cy, y: 0, z: -sy };
-      const up = { x: -sy * sp, y: cp, z: -cy * sp };
-      const back = { x: sy * cp, y: sp, z: cy * cp }; // direção do target para a câmera
-      return { right, up, back };
+      return {
+        right: { x: cy, y: 0, z: -sy },
+        up: { x: -sy * sp, y: cp, z: -cy * sp },
+        back: { x: sy * cp, y: sp, z: cy * cp },
+      };
     }
 
-    function projectPoint(wx, wy, wz, basis) {
+    function getViewportCenterX() {
+      // Compensa discretamente o painel lateral esquerdo quando aberto para centralizar o grafo na área livre
+      return opts.panelHidden || width < 760 ? width / 2 : (width + 252) / 2;
+    }
+
+    function projectPoint(wx, wy, wz, basis, centerX) {
       const dx = wx - cam.tx;
       const dy = wy - cam.ty;
       const dz = wz - cam.tz;
@@ -210,12 +459,12 @@
       const cy = dx * basis.up.x + dy * basis.up.y + dz * basis.up.z;
       const cz = dx * basis.back.x + dy * basis.back.y + dz * basis.back.z;
 
-      const depth = cam.dist - cz; // distância da câmera ao ponto (> 0 está na frente)
-      if (depth <= 24) return { sx: 0, sy: 0, depth, scale: 0, visible: false };
+      const depth = cam.dist - cz;
+      if (depth <= 22) return { sx: 0, sy: 0, depth, scale: 0, visible: false };
 
       const scale = cam.fov / depth;
       return {
-        sx: width / 2 + cx * scale,
+        sx: centerX + cx * scale,
         sy: height / 2 - cy * scale,
         depth,
         scale,
@@ -223,48 +472,51 @@
       };
     }
 
-    function computeBoundsRadius() {
-      if (!activeNodes.length) return 180;
+    function computeTargetBounds(useTargets = false) {
+      const list = activeNodes.length ? activeNodes : nodes;
+      if (!list.length) return { cx: 0, cy: 0, cz: 0, maxR: 180 };
       let cx = 0, cy = 0, cz = 0;
-      for (const n of activeNodes) { cx += n.x; cy += n.y; cz += n.z; }
-      cx /= activeNodes.length; cy /= activeNodes.length; cz /= activeNodes.length;
-      let maxR = 90;
-      for (const n of activeNodes) {
-        const d = Math.hypot(n.x - cx, n.y - cy, opts.is3D ? (n.z - cz) : 0);
+      for (const n of list) {
+        cx += useTargets ? n.tx : n.x;
+        cy += useTargets ? n.ty : n.y;
+        cz += opts.layout === 'flat' ? 0 : (useTargets ? n.tz : n.z);
+      }
+      cx /= list.length; cy /= list.length; cz /= list.length;
+      let maxR = 95;
+      for (const n of list) {
+        const nx = (useTargets ? n.tx : n.x) - cx;
+        const ny = (useTargets ? n.ty : n.y) - cy;
+        const nz = opts.layout === 'flat' ? 0 : ((useTargets ? n.tz : n.z) - cz);
+        const d = Math.hypot(nx, ny, nz);
         if (d > maxR) maxR = d;
       }
-      return { cx, cy, cz: opts.is3D ? cz : 0, maxR };
+      return { cx, cy, cz, maxR };
     }
 
-    function fitView(animate = true) {
-      const { cx, cy, cz, maxR } = computeBoundsRadius();
-      const minDim = Math.min(width, height);
-      const targetDist = Math.max(290, Math.min(1300, (maxR * 2.45 * cam.fov) / Math.max(240, minDim - 110)));
-      if (!animate || hooks.prefersReducedMotion()) {
-        cam.tx = cx; cam.ty = cy; cam.tz = cz;
-        cam.dist = targetDist;
-        cam.goalTx = cam.goalTy = cam.goalTz = cam.goalDist = null;
-        if (!opts.is3D) { cam.yaw = 0; cam.pitch = 0; }
+    function fitView(animate = true, extraCam = {}, useTargets = false) {
+      const { cx, cy, cz, maxR } = computeTargetBounds(useTargets);
+      const availW = opts.panelHidden || width < 760 ? width : Math.max(320, width - 260);
+      const minDim = Math.min(availW, height);
+      const targetDist = Math.max(290, Math.min(1400, (maxR * 2.45 * cam.fov) / Math.max(240, minDim - 90)));
+      const goal = { tx: cx, ty: cy, tz: cz, dist: targetDist, ...extraCam };
+      if (!animate) {
+        if (dyn) dyn.stop(cam);
+        Object.assign(cam, goal);
         draw();
       } else {
-        cam.goalTx = cx; cam.goalTy = cy; cam.goalTz = cz;
-        cam.goalDist = targetDist;
-        if (!opts.is3D) { cam.goalYaw = 0; cam.goalPitch = 0; }
-        wakeSim(0.02);
+        animateCameraTo(goal, 920);
       }
     }
 
     function flyToNode(node) {
       if (!node) return;
-      cam.goalTx = node.x;
-      cam.goalTy = node.y;
-      cam.goalTz = opts.is3D ? node.z : 0;
-      cam.goalDist = Math.max(250, Math.min(cam.dist, 420));
-      if (opts.is3D) {
-        cam.goalYaw = cam.yaw + 0.32;
-        cam.goalPitch = Math.max(-0.5, Math.min(0.55, cam.pitch));
-      }
-      wakeSim(0.06);
+      animateCameraTo({
+        tx: node.x,
+        ty: node.y,
+        tz: opts.layout === 'flat' ? 0 : node.z,
+        dist: Math.max(240, Math.min(cam.dist, 400)),
+        yaw: opts.layout === 'flat' ? 0 : cam.yaw + 0.34,
+      }, 860);
     }
 
     function resize() {
@@ -279,17 +531,18 @@
       draw();
     }
 
-    // Física 3D ancorada nas coordenadas semânticas reais (MDS 3D)
-    let alpha = 1;
+    // Física 3D suave (ancorada no layout atual, pausável via Espaço)
+    let alpha = 0;
     let rafId = 0;
     let destroyed = false;
 
-    function tick() {
+    function tickPhysics() {
       const nCount = activeNodes.length;
-      if (!nCount) return;
+      if (!nCount || !opts.physics || morph.active) return;
 
-      const repulsion = 3600;
-      const anchorPull = 0.055; // preserva fidelidade espacial do vetor semântico 3D
+      const isFlat = opts.layout === 'flat';
+      const repulsion = opts.layout === '3d' ? 3200 : 1400;
+      const anchorPull = opts.layout === '3d' ? 0.062 : 0.14;
       const damping = 0.82;
 
       for (let i = 0; i < nCount; i++) {
@@ -298,9 +551,9 @@
           const b = activeNodes[j];
           let dx = b.x - a.x;
           let dy = b.y - a.y;
-          let dz = opts.is3D ? (b.z - a.z) : 0;
+          let dz = isFlat ? 0 : (b.z - a.z);
           let d2 = dx * dx + dy * dy + dz * dz;
-          if (d2 < 25) { dx += 2.2; dy -= 1.7; dz += opts.is3D ? 1.5 : 0; d2 = dx * dx + dy * dy + dz * dz; }
+          if (d2 < 25) { dx += 2; dy -= 1.5; dz += isFlat ? 0 : 1.5; d2 = dx * dx + dy * dy + dz * dz; }
           if (d2 > 220000) continue;
           const force = (repulsion / d2) * alpha;
           const inv = 1 / Math.sqrt(d2);
@@ -312,33 +565,33 @@
         }
       }
 
-      // Molas 3D ao longo de wikilinks, conexões semânticas e tags
-      for (const e of activeEdges) {
-        const dx = e.b.x - e.a.x;
-        const dy = e.b.y - e.a.y;
-        const dz = opts.is3D ? (e.b.z - e.a.z) : 0;
-        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
-        const targetLen = e.type === 'wikilink' ? 118 : e.type === 'semantic' ? 132 : 148;
-        const strength = (e.type === 'wikilink' ? 0.042 : e.type === 'semantic' ? 0.028 : 0.016) * (e.weight || 1);
-        const f = (dist - targetLen) * strength * alpha;
-        const fx = (dx / dist) * f;
-        const fy = (dy / dist) * f;
-        const fz = (dz / dist) * f;
-        e.a.vx += fx; e.a.vy += fy; e.a.vz += fz;
-        e.b.vx -= fx; e.b.vy -= fy; e.b.vz -= fz;
+      if (opts.layout === '3d' || opts.layout === 'flat') {
+        for (const e of activeEdges) {
+          const dx = e.b.x - e.a.x;
+          const dy = e.b.y - e.a.y;
+          const dz = isFlat ? 0 : (e.b.z - e.a.z);
+          const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+          const targetLen = e.type === 'wikilink' ? 116 : e.type === 'semantic' ? 132 : 148;
+          const strength = (e.type === 'wikilink' ? 0.04 : e.type === 'semantic' ? 0.026 : 0.015) * (e.weight || 1);
+          const f = (dist - targetLen) * strength * alpha;
+          const fx = (dx / dist) * f;
+          const fy = (dy / dist) * f;
+          const fz = (dz / dist) * f;
+          e.a.vx += fx; e.a.vy += fy; e.a.vz += fz;
+          e.b.vx -= fx; e.b.vy -= fy; e.b.vz -= fz;
+        }
       }
 
-      // Atração para a âncora semântica real (ax, ay, az) + integração 3D
       for (const n of activeNodes) {
         if (n.fx !== null && n.fy !== null) {
-          n.x = n.fx; n.y = n.fy; n.z = opts.is3D ? (n.fz ?? n.z) : 0;
+          n.x = n.fx; n.y = n.fy; n.z = isFlat ? 0 : (n.fz ?? n.z);
           n.vx = n.vy = n.vz = 0;
           continue;
         }
-        const targetZ = opts.is3D ? n.az : 0;
-        n.vx += (n.ax - n.x) * anchorPull * alpha;
-        n.vy += (n.ay - n.y) * anchorPull * alpha;
-        n.vz += (targetZ - n.z) * (opts.is3D ? anchorPull : 0.24) * alpha;
+        const goalZ = isFlat ? 0 : n.tz;
+        n.vx += (n.tx - n.x) * anchorPull * alpha;
+        n.vy += (n.ty - n.y) * anchorPull * alpha;
+        n.vz += (goalZ - n.z) * (isFlat ? 0.25 : anchorPull) * alpha;
         n.vx *= damping; n.vy *= damping; n.vz *= damping;
         n.x += n.vx; n.y += n.vy; n.z += n.vz;
       }
@@ -346,53 +599,80 @@
       alpha *= 0.982;
     }
 
-    function stepCamera() {
-      let moved = false;
+    function stepMorph(now) {
+      if (!morph.active) return false;
+      const elapsed = now - morph.startTime;
+      const list = activeNodes.length ? activeNodes : nodes;
+      let anyRunning = false;
 
+      for (const n of list) {
+        const local = (elapsed - (n.delayMs || 0)) / morph.duration;
+        if (local < 0) {
+          n.x = n.sx0; n.y = n.sy0; n.z = n.sz0;
+          anyRunning = true;
+          continue;
+        }
+        const t = Math.min(1, local);
+        if (t < 1) anyRunning = true;
+        const e = morph.curve ? morph.curve(t) : t;
+
+        let px = n.sx0 + (n.tx - n.sx0) * e;
+        let py = n.sy0 + (n.ty - n.sy0) * e;
+        let pz = n.sz0 + (n.tz - n.sz0) * e;
+
+        // Torção helicoidal 3D durante o voo (assenta em 0 no fim do arco)
+        if (morph.swirl > 0 && t > 0 && t < 1) {
+          const envelope = Math.sin(t * Math.PI);
+          const ang = envelope * morph.swirl * n.swirlDir;
+          const ca = Math.cos(ang);
+          const sa = Math.sin(ang);
+          const rx = px * ca - pz * sa;
+          const rz = px * sa + pz * ca;
+          px = rx;
+          pz = rz;
+        }
+        n.x = px; n.y = py; n.z = pz;
+      }
+
+      if (morph.edgeDraw < 1) {
+        const et = Math.max(0, Math.min(1, (elapsed - 160) / (morph.duration * 0.85)));
+        morph.edgeDraw = morph.edgeCurve ? morph.edgeCurve(et) : et;
+        if (et < 1) anyRunning = true;
+      }
+
+      if (!anyRunning) {
+        morph.active = false;
+        morph.edgeDraw = 1;
+        if (opts.physics && opts.layout === '3d') alpha = 0.16;
+      }
+      return anyRunning;
+    }
+
+    function stepCameraInertia() {
+      let moved = false;
       if (!orbiting && !panning && !draggingNode) {
         if (Math.abs(cam.vYaw) > 0.00015 || Math.abs(cam.vPitch) > 0.00015) {
           cam.yaw += cam.vYaw;
-          cam.pitch = Math.max(-1.28, Math.min(1.28, cam.pitch + cam.vPitch));
+          cam.pitch = Math.max(-1.35, Math.min(1.35, cam.pitch + cam.vPitch));
           cam.vYaw *= 0.91;
           cam.vPitch *= 0.91;
           moved = true;
         } else {
-          cam.vYaw = 0;
-          cam.vPitch = 0;
+          cam.vYaw = 0; cam.vPitch = 0;
         }
 
-        if (opts.is3D && opts.spin && !hovered && !inspectorPinned && !hooks.prefersReducedMotion()) {
-          cam.yaw += 0.0022;
+        if (opts.layout !== 'flat' && opts.spin && !hovered && !inspectorPinned && !hooks.prefersReducedMotion()) {
+          cam.yaw += 0.0024;
           moved = true;
         }
       }
-
-      const lerpProp = (k, gk, eps = 0.001) => {
-        if (cam[gk] === null) return;
-        const diff = cam[gk] - cam[k];
-        if (Math.abs(diff) < eps) {
-          cam[k] = cam[gk];
-          cam[gk] = null;
-        } else {
-          cam[k] += diff * 0.12;
-          moved = true;
-        }
-      };
-
-      lerpProp('yaw', 'goalYaw', 0.0015);
-      lerpProp('pitch', 'goalPitch', 0.0015);
-      lerpProp('dist', 'goalDist', 0.5);
-      lerpProp('tx', 'goalTx', 0.2);
-      lerpProp('ty', 'goalTy', 0.2);
-      lerpProp('tz', 'goalTz', 0.2);
-
       return moved;
     }
 
-    // Raio uniforme maiorzinho e elegante (~7.2px) com leve perspectiva 3D — nunca infla por conexões!
+    // Bolinhas brancas puras uniformes (~7px) com leve perspectiva 3D — nunca inflam por conexões!
     function nodeScreenRadius(projScale) {
-      if (!opts.is3D) return 7.2;
-      return Math.max(4.6, Math.min(8.6, 6.8 * Math.pow(projScale, 0.42)));
+      if (opts.layout === 'flat') return 7.0;
+      return Math.max(4.8, Math.min(8.4, 6.8 * Math.pow(projScale, 0.38)));
     }
 
     function nodeMatchInfo(n) {
@@ -414,7 +694,6 @@
 
     // Interação de ponteiro 3D
     let hovered = null;
-    let inspectorNode = null;
     let inspectorPinned = false;
     let hideInspectorTimer = null;
     let draggingNode = null;
@@ -425,7 +704,6 @@
     let movedEnough = false;
 
     function hitTest(sx, sy) {
-      // Testa de frente para trás (menor depth primeiro)
       const sorted = activeNodes
         .filter((n) => n.proj && n.proj.visible)
         .sort((a, b) => a.proj.depth - b.proj.depth);
@@ -442,10 +720,8 @@
       if (!inspectorEl) return;
       if (!node) {
         inspectorEl.hidden = true;
-        inspectorNode = null;
         return;
       }
-      inspectorNode = node;
       const clusterObj = clusters.find((c) => c.id === node.cluster);
       const neighbors = (node.neighbors || []).slice(0, 4);
       const kws = (node.keywords || []).slice(0, 4);
@@ -500,10 +776,7 @@
     });
     inspectorEl.addEventListener('click', (e) => {
       const openBtn = e.target.closest('[data-gi-open]');
-      if (openBtn) {
-        hooks.onOpenNote(openBtn.dataset.giOpen);
-        return;
-      }
+      if (openBtn) { hooks.onOpenNote(openBtn.dataset.giOpen); return; }
       const flyBtn = e.target.closest('[data-gi-fly]');
       if (flyBtn) {
         const target = nodeById.get(flyBtn.dataset.giFly);
@@ -515,69 +788,6 @@
       }
     });
 
-    function draw3DGuides(basis, boundsR) {
-      if (!opts.is3D) return;
-      const ringR = Math.max(150, boundsR * 1.12);
-      const floorY = -Math.max(115, boundsR * 0.72);
-      const guideAlpha = palette.isLight ? 0.065 : 0.055;
-      const gridAlpha = palette.isLight ? 0.04 : 0.032;
-      const rgb = palette.isLight ? '23, 23, 23' : '255, 255, 255';
-
-      // 1. Grade espacial sutil no plano inferior (dá percepção imediata de volume 3D)
-      const gridSpan = ringR * 0.92;
-      const steps = 4;
-      ctx.strokeStyle = `rgba(${rgb}, ${gridAlpha})`;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      for (let i = -steps; i <= steps; i++) {
-        const v = (i / steps) * gridSpan;
-        const p1 = projectPoint(v, floorY, -gridSpan, basis);
-        const p2 = projectPoint(v, floorY, gridSpan, basis);
-        if (p1.visible && p2.visible) {
-          ctx.moveTo(p1.sx, p1.sy);
-          ctx.lineTo(p2.sx, p2.sy);
-        }
-        const q1 = projectPoint(-gridSpan, floorY, v, basis);
-        const q2 = projectPoint(gridSpan, floorY, v, basis);
-        if (q1.visible && q2.visible) {
-          ctx.moveTo(q1.sx, q1.sy);
-          ctx.lineTo(q2.sx, q2.sy);
-        }
-      }
-      ctx.stroke();
-
-      // 2. Anel orbital equatorial suave em torno do espaço semântico
-      ctx.strokeStyle = `rgba(${rgb}, ${guideAlpha})`;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      const segs = 72;
-      let started = false;
-      for (let i = 0; i <= segs; i++) {
-        const a = (i / segs) * Math.PI * 2;
-        const p = projectPoint(Math.cos(a) * ringR, 0, Math.sin(a) * ringR, basis);
-        if (!p.visible) { started = false; continue; }
-        if (!started) { ctx.moveTo(p.sx, p.sy); started = true; }
-        else ctx.lineTo(p.sx, p.sy);
-      }
-      ctx.stroke();
-
-      // 3. Eixos centrais discretos (X / Y / Z)
-      const axLen = ringR * 0.24;
-      const o = projectPoint(0, 0, 0, basis);
-      if (o.visible) {
-        ctx.strokeStyle = `rgba(${rgb}, ${guideAlpha * 1.15})`;
-        ctx.beginPath();
-        for (const [ex, ey, ez] of [[axLen, 0, 0], [0, axLen, 0], [0, 0, axLen]]) {
-          const ep = projectPoint(ex, ey, ez, basis);
-          if (ep.visible) {
-            ctx.moveTo(o.sx, o.sy);
-            ctx.lineTo(ep.sx, ep.sy);
-          }
-        }
-        ctx.stroke();
-      }
-    }
-
     function draw() {
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -587,20 +797,33 @@
         ctx.fillStyle = palette.muted;
         ctx.font = '400 14px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('Nenhuma nota para exibir no mapa semântico.', width / 2, height / 2);
+        ctx.fillText('Nenhuma nota para exibir no mapa semântico.', getViewportCenterX(), height / 2);
         ctx.restore();
         return;
       }
 
       const basis = getCameraBasis();
-      const bounds = computeBoundsRadius();
+      const centerX = getViewportCenterX();
+      const isFlat = opts.layout === 'flat';
       const rgb = palette.isLight ? '23, 23, 23' : '255, 255, 255';
+
+      // 0. Poeira estelar espacial ultra-sutil (infinito sem chão)
+      if (!isFlat) {
+        for (const st of ambientDust) {
+          const sp = projectPoint(st.x, st.y, st.z, basis, centerX);
+          if (!sp.visible || sp.sx < -10 || sp.sx > width + 10 || sp.sy < -10 || sp.sy > height + 10) continue;
+          ctx.fillStyle = `rgba(${rgb}, ${(st.alpha * Math.min(1, sp.scale)).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(sp.sx, sp.sy, st.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
 
       // Projeção 3D de todos os nós ativos
       let minDepth = Infinity;
       let maxDepth = -Infinity;
       for (const n of activeNodes) {
-        const p = projectPoint(n.x, n.y, opts.is3D ? n.z : 0, basis);
+        const p = projectPoint(n.x, n.y, isFlat ? 0 : n.z, basis, centerX);
         n.proj = p;
         if (p.visible) {
           if (p.depth < minDepth) minDepth = p.depth;
@@ -609,47 +832,34 @@
       }
       const depthSpan = Math.max(1, maxDepth - minDepth);
       const depthFactor = (depth) => {
-        if (!opts.is3D) return 1;
+        if (isFlat) return 1;
         const t = Math.max(0, Math.min(1, (depth - minDepth) / depthSpan));
-        return 1 - t * 0.56; // frente = 1.0, fundo = 0.44 (névoa atmosférica real)
+        return 1 - t * 0.48;
       };
-
-      // 0. Referências espaciais 3D (grade inferior + anel equatorial)
-      draw3DGuides(basis, bounds.maxR);
 
       const focusNode = draggingNode || hovered;
       const focusNeighbors = focusNode ? adjacency.get(focusNode.id) : null;
       const hasQuery = Boolean(opts.query);
-      const bloomT = bloomStart ? Math.min(1, (performance.now() - bloomStart) / BLOOM_MS) : 1;
-      const nodeReveal = (n) => {
-        if (bloomT >= 1) return 1;
-        const total = Math.max(1, activeNodes.length);
-        const slot = (n.orderIdx || 0) / total;
-        return Math.max(0, Math.min(1, (bloomT - slot * 0.52) / 0.38));
-      };
 
-      // 1. Halo sutil + rótulos dos clusters semânticos 3D
-      if (opts.clusters && clusters.length > 0 && bloomT > 0.35) {
-        const clusterAlphaBase = Math.min(1, (bloomT - 0.35) / 0.45);
+      // 1. Nebulosas sutis + rótulos dos clusters semânticos 3D
+      if (opts.clusters && clusters.length > 0 && morph.edgeDraw > 0.25) {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         for (const cl of clusters) {
-          // Recalcula centro vivo a partir dos membros atuais
           let sx = 0, sy = 0, sz = 0, cnt = 0;
           for (const id of cl.members || []) {
             const nd = nodeById.get(id);
             if (!nd || !activeNodes.includes(nd)) continue;
-            sx += nd.x; sy += nd.y; sz += opts.is3D ? nd.z : 0; cnt++;
+            sx += nd.x; sy += nd.y; sz += isFlat ? 0 : nd.z; cnt++;
           }
           if (cnt < 2) continue;
-          const p = projectPoint(sx / cnt, sy / cnt, sz / cnt, basis);
+          const p = projectPoint(sx / cnt, sy / cnt, sz / cnt, basis, centerX);
           if (!p.visible) continue;
           const df = depthFactor(p.depth);
-          const rad = Math.min(180, Math.max(38, cl.radius * p.scale * 0.56));
+          const rad = Math.min(170, Math.max(40, cl.radius * p.scale * 0.54));
 
-          // Aura sutil monocromática marcando o território semântico do cluster
           const grad = ctx.createRadialGradient(p.sx, p.sy, 2, p.sx, p.sy, rad);
-          const peak = (palette.isLight ? 0.045 : 0.042) * df * clusterAlphaBase * (focusNode ? 0.35 : 1);
+          const peak = (palette.isLight ? 0.042 : 0.04) * df * morph.edgeDraw * (focusNode ? 0.3 : 1);
           grad.addColorStop(0, `rgba(${rgb}, ${peak.toFixed(4)})`);
           grad.addColorStop(1, `rgba(${rgb}, 0)`);
           ctx.fillStyle = grad;
@@ -657,81 +867,61 @@
           ctx.arc(p.sx, p.sy, rad, 0, Math.PI * 2);
           ctx.fill();
 
-          // Rótulo discreto do tópico semântico
-          ctx.globalAlpha = (focusNode || hasQuery ? 0.14 : 0.36) * df * clusterAlphaBase;
+          ctx.globalAlpha = (focusNode || hasQuery ? 0.14 : 0.34) * df * morph.edgeDraw;
           ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
           ctx.fillStyle = palette.muted;
-          ctx.fillText(cl.label.toUpperCase(), p.sx, p.sy - rad * 0.42);
+          ctx.fillText(cl.label.toUpperCase(), p.sx, p.sy - rad * 0.44);
         }
         ctx.globalAlpha = 1;
       }
 
-      // 2. Arestas ordenadas do fundo para a frente
+      // 2. Filamentos / Arestas 3D ordenadas do fundo para a frente
       const drawEdges = activeEdges
         .filter((e) => e.a.proj?.visible && e.b.proj?.visible)
         .map((e) => ({ e, depth: (e.a.proj.depth + e.b.proj.depth) * 0.5 }))
         .sort((x, y) => y.depth - x.depth);
 
-      for (const { e, depth } of drawEdges) {
-        const rev = Math.min(nodeReveal(e.a), nodeReveal(e.b));
-        if (rev <= 0.02) continue;
-        const isFocusEdge = focusNode && (e.a === focusNode || e.b === focusNode);
-        const mA = nodeMatchInfo(e.a).match;
-        const mB = nodeMatchInfo(e.b).match;
-        const matchEdge = !hasQuery || (mA && mB);
+      const edgeProg = Math.max(0, Math.min(1, morph.edgeDraw));
+      if (edgeProg > 0.02) {
+        for (const { e, depth } of drawEdges) {
+          const isFocusEdge = focusNode && (e.a === focusNode || e.b === focusNode);
+          const mA = nodeMatchInfo(e.a).match;
+          const mB = nodeMatchInfo(e.b).match;
+          const matchEdge = !hasQuery || (mA && mB);
 
-        let alphaEdge;
-        if (focusNode) alphaEdge = isFocusEdge ? 0.78 : 0.04;
-        else if (hasQuery) alphaEdge = matchEdge ? 0.55 : 0.04;
-        else alphaEdge = e.type === 'wikilink' ? 0.30 : e.type === 'semantic' ? (0.14 + (e.weight || 0.3) * 0.22) : 0.14;
+          let alphaEdge;
+          if (focusNode) alphaEdge = isFocusEdge ? 0.78 : 0.04;
+          else if (hasQuery) alphaEdge = matchEdge ? 0.55 : 0.04;
+          else alphaEdge = e.type === 'wikilink' ? 0.28 : e.type === 'semantic' ? (0.14 + (e.weight || 0.3) * 0.22) : 0.13;
 
-        alphaEdge *= depthFactor(depth) * rev;
+          alphaEdge *= depthFactor(depth) * edgeProg;
 
-        ctx.beginPath();
-        if (e.type === 'tag') ctx.setLineDash([3, 4]);
-        else if (e.type === 'semantic') ctx.setLineDash([1.5, 3]);
-        else ctx.setLineDash([]);
-
-        ctx.lineWidth = isFocusEdge ? 1.55 : e.type === 'wikilink' ? 1.15 : 0.95;
-        ctx.strokeStyle = `rgba(${rgb}, ${alphaEdge.toFixed(3)})`;
-        ctx.moveTo(e.a.proj.sx, e.a.proj.sy);
-        ctx.lineTo(e.b.proj.sx, e.b.proj.sy);
-        ctx.stroke();
-      }
-      ctx.setLineDash([]);
-
-      // 3. Linha vertical de projeção no piso 3D para o nó em foco (ancora espacialmente)
-      if (opts.is3D && focusNode && focusNode.proj?.visible) {
-        const floorY = -Math.max(115, bounds.maxR * 0.72);
-        const foot = projectPoint(focusNode.x, floorY, focusNode.z, basis);
-        if (foot.visible) {
           ctx.beginPath();
-          ctx.setLineDash([2, 3]);
-          ctx.strokeStyle = `rgba(${rgb}, 0.22)`;
-          ctx.lineWidth = 1;
-          ctx.moveTo(focusNode.proj.sx, focusNode.proj.sy);
-          ctx.lineTo(foot.sx, foot.sy);
+          if (e.type === 'tag') ctx.setLineDash([3, 4]);
+          else if (e.type === 'semantic') ctx.setLineDash([1.5, 3]);
+          else ctx.setLineDash([]);
+
+          ctx.lineWidth = isFocusEdge ? 1.55 : e.type === 'wikilink' ? 1.15 : 0.95;
+          ctx.strokeStyle = `rgba(${rgb}, ${alphaEdge.toFixed(3)})`;
+          const ex = e.a.proj.sx + (e.b.proj.sx - e.a.proj.sx) * edgeProg;
+          const ey = e.a.proj.sy + (e.b.proj.sy - e.a.proj.sy) * edgeProg;
+          ctx.moveTo(e.a.proj.sx, e.a.proj.sy);
+          ctx.lineTo(ex, ey);
           ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.fillStyle = `rgba(${rgb}, 0.28)`;
-          ctx.beginPath();
-          ctx.arc(foot.sx, foot.sy, 2.5, 0, Math.PI * 2);
-          ctx.fill();
         }
+        ctx.setLineDash([]);
       }
 
-      // 4. Nós + rótulos ordenados do fundo para a frente (Painter's Algorithm 3D)
+      // 3. Nós brancos puros em profundidade 3D (sem inflar) + rótulos limpos
       const drawNodes = activeNodes
         .filter((n) => n.proj && n.proj.visible)
         .sort((a, b) => b.proj.depth - a.proj.depth);
 
-      const showAllLabels = activeNodes.length <= 34 || cam.dist < 560;
+      const showAllLabels = activeNodes.length <= 36 || cam.dist < 560;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
 
       for (const n of drawNodes) {
-        const rev = nodeReveal(n);
-        if (rev <= 0.02) continue;
         const p = n.proj;
         const r = nodeScreenRadius(p.scale);
         const df = depthFactor(p.depth);
@@ -743,24 +933,36 @@
         if (focusNode && !isFocus && !isNeighbor) alphaNode = 0.14;
         else if (hasQuery && !info.match) alphaNode = 0.12;
 
-        // Bolinha branca pura, tamanho normal uniforme maiorzinho, sem inflar
-        const nodeDepthAlpha = opts.is3D ? (0.76 + 0.24 * ((df - 0.44) / 0.56)) : 1;
-        ctx.globalAlpha = Math.max(0.10, alphaNode * (isFocus ? 1 : nodeDepthAlpha) * rev);
+        // Sutil corona estelar nos nós próximos (dá sensação cósmica limpa sem inflar o tamanho real da bola)
+        const nodeDepthAlpha = isFlat ? 1 : (0.76 + 0.24 * ((df - 0.52) / 0.48));
+        const finalA = Math.max(0.10, alphaNode * (isFocus ? 1 : nodeDepthAlpha));
+
+        if (!palette.isLight && finalA > 0.35) {
+          const glowR = r * 2.1;
+          const g = ctx.createRadialGradient(p.sx, p.sy, r * 0.4, p.sx, p.sy, glowR);
+          g.addColorStop(0, `rgba(255, 255, 255, ${(0.14 * finalA).toFixed(3)})`);
+          g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(p.sx, p.sy, glowR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.globalAlpha = finalA;
         ctx.beginPath();
         ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2);
         ctx.fillStyle = palette.node;
         ctx.fill();
 
-        // Rótulo em profundidade 3D
-        const showLabel = isFocus || isNeighbor || (hasQuery && info.match) || (showAllLabels && df >= 0.48);
-        if (!showLabel || rev <= 0.12) continue;
+        const showLabel = isFocus || isNeighbor || (hasQuery && info.match) || (showAllLabels && df >= 0.52);
+        if (!showLabel) continue;
 
         let alphaLabel = 0.86 * df;
         if (focusNode && !isFocus && !isNeighbor) alphaLabel = 0.08;
         else if (hasQuery && !info.match) alphaLabel = 0.06;
         else if (isFocus) alphaLabel = 1;
 
-        ctx.globalAlpha = alphaLabel * rev;
+        ctx.globalAlpha = alphaLabel;
         const fontSize = isFocus ? 12.5 : Math.max(10.5, Math.min(12.2, 11.5 * Math.pow(p.scale, 0.2)));
         ctx.font = `${isFocus ? '500' : '400'} ${fontSize.toFixed(1)}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
 
@@ -790,16 +992,15 @@
       ctx.restore();
     }
 
-    function loop() {
+    function loop(now) {
       if (destroyed) return;
-      const blooming = Boolean(bloomStart && (performance.now() - bloomStart) < BLOOM_MS + 60);
-      if (bloomStart && !blooming) bloomStart = 0;
+      const morphRunning = stepMorph(now || performance.now());
+      const camInertia = stepCameraInertia();
+      const physicsRunning = opts.physics && !morphRunning && (alpha > 0.008 || Boolean(draggingNode));
 
-      const camMoved = stepCamera();
-      const physicsActive = alpha > 0.008 || Boolean(draggingNode);
+      if (physicsRunning) tickPhysics();
 
-      if (physicsActive) tick();
-      if (physicsActive || camMoved || blooming) {
+      if (morphRunning || physicsRunning || camInertia) {
         draw();
         rafId = requestAnimationFrame(loop);
       } else {
@@ -808,19 +1009,67 @@
       }
     }
 
-    function wakeSim(nextAlpha = 0.45) {
-      if (hooks.prefersReducedMotion() && nextAlpha >= 0.1) {
+    function ensureLoop() {
+      if (!rafId && !destroyed) rafId = requestAnimationFrame(loop);
+    }
+
+    function wakeSim(nextAlpha = 0.4) {
+      if (!opts.physics) { draw(); return; }
+      if (hooks.prefersReducedMotion()) {
         alpha = nextAlpha;
-        for (let i = 0; i < 60; i++) tick();
+        for (let i = 0; i < 45; i++) tickPhysics();
         alpha = 0;
         draw();
         return;
       }
       alpha = Math.max(alpha, nextAlpha);
-      if (!rafId && !destroyed) rafId = requestAnimationFrame(loop);
+      ensureLoop();
     }
 
-    async function generateObsidianMap() {
+    function setLayout(mode, { animate = true } = {}) {
+      opts.layout = mode;
+      container.querySelectorAll('[data-g-layout]').forEach((b) => {
+        b.classList.toggle('is-active', b.dataset.gLayout === mode);
+      });
+      computeLayoutTargets(mode);
+      if (animate) startDynamicsMorph('morph', { fromCore: false });
+      else {
+        for (const n of nodes) { n.x = n.tx; n.y = n.ty; n.z = n.tz; }
+      }
+      const camExtra = mode === 'flat'
+        ? { yaw: 0, pitch: 0 }
+        : mode === 'sphere'
+          ? { yaw: cam.yaw + 0.45, pitch: 0.24 }
+          : mode === 'radial'
+            ? { yaw: 0.18, pitch: 0.56 }
+            : { yaw: 0.48, pitch: 0.28 };
+      fitView(animate, camExtra, true);
+      syncCameraButtons(mode === 'flat' ? 'front' : null);
+    }
+
+    function syncCameraButtons(activePreset) {
+      container.querySelectorAll('[data-g-cam]').forEach((b) => {
+        b.classList.toggle('is-active', Boolean(activePreset && b.dataset.gCam === activePreset));
+      });
+    }
+
+    function setCameraPreset(preset) {
+      if (opts.layout === 'flat' && preset !== 'front') {
+        opts.layout = '3d';
+        container.querySelectorAll('[data-g-layout]').forEach((b) => b.classList.toggle('is-active', b.dataset.gLayout === '3d'));
+        computeLayoutTargets('3d');
+        startDynamicsMorph('morph', { fromCore: false });
+      }
+      syncCameraButtons(preset);
+      const angles = preset === 'top'
+        ? { yaw: 0, pitch: 1.32 }
+        : preset === 'side'
+          ? { yaw: Math.PI / 2, pitch: 0.08 }
+          : { yaw: 0, pitch: 0.08 };
+      fitView(true, angles, false);
+    }
+
+    async function generateDynamicMap() {
       if (isGenerating || destroyed) return;
       isGenerating = true;
       const wandBtn = container.querySelector('[data-g-generate]');
@@ -835,36 +1084,24 @@
         opts.clusters = true;
         opts.orphans = true;
         container.querySelectorAll('[data-g-toggle]').forEach((btn) => {
-          btn.classList.toggle('is-on', Boolean(opts[btn.dataset.gToggle]));
+          btn.classList.toggle('is-on', true);
+          btn.classList.toggle('is-active', true);
         });
 
-        loadGraphData(fresh || data, { bloomFromCore: !hooks.prefersReducedMotion(), jitter: 18 });
+        loadGraphData(fresh || data);
         rebuildVisibleGraph();
+        computeLayoutTargets(opts.layout, { randomRotate: opts.layout !== 'flat' });
         hovered = null;
         inspectorPinned = false;
         renderInspector(null);
 
-        const ranked = [...activeNodes].sort((a, b) => (b.visibleDegree - a.visibleDegree) || (b.mtime - a.mtime));
-        ranked.forEach((n, i) => { n.orderIdx = i; });
-
-        if (hooks.prefersReducedMotion()) {
-          bloomStart = 0;
-          alpha = 1;
-          for (let i = 0; i < 120; i++) tick();
-          alpha = 0;
-          fitView(false);
-        } else {
-          bloomStart = performance.now();
-          fitView(true);
-          if (opts.is3D) {
-            cam.goalYaw = cam.yaw + 0.72;
-            cam.goalPitch = 0.34;
-          }
-          wakeSim(0.95);
-        }
+        startDynamicsMorph('generate', { fromCore: true });
+        fitView(true, opts.layout === 'flat'
+          ? { yaw: 0, pitch: 0 }
+          : { yaw: cam.yaw + 0.92, pitch: 0.30 }, true);
 
         if (typeof hooks.notify === 'function') {
-          hooks.notify(`Mapa 3D gerado · ${activeNodes.length} ${activeNodes.length === 1 ? 'nota' : 'notas'} · ${activeEdges.length} ${activeEdges.length === 1 ? 'conexão' : 'conexões'}`);
+          hooks.notify(`Mapa gerado · ${activeNodes.length} ${activeNodes.length === 1 ? 'nota' : 'notas'} · ${activeEdges.length} ${activeEdges.length === 1 ? 'conexão' : 'conexões'}`);
         }
       } finally {
         setTimeout(() => {
@@ -874,7 +1111,14 @@
       }
     }
 
-    // Eventos de ponteiro 3D (orbitar, arrastar nó no plano da câmera, pan com Shift/botão do meio)
+    function togglePanel() {
+      opts.panelHidden = !opts.panelHidden;
+      panelEl.classList.toggle('is-hidden', opts.panelHidden);
+      reopenBtn.hidden = !opts.panelHidden;
+      fitView(true);
+    }
+
+    // Ponteiro 3D (órbita 360°, arrasto de nó no plano da câmera, pan com Shift/meio)
     canvas.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.button !== 1) return;
       const r = canvas.getBoundingClientRect();
@@ -883,17 +1127,19 @@
       pointerDownPos = { x: e.clientX, y: e.clientY };
       lastPointer = { x: e.clientX, y: e.clientY };
       movedEnough = false;
-      cam.goalYaw = cam.goalPitch = cam.goalDist = cam.goalTx = cam.goalTy = cam.goalTz = null;
+      if (dyn) dyn.stop(cam);
       cam.vYaw = 0; cam.vPitch = 0;
       canvas.setPointerCapture(e.pointerId);
 
       const hit = e.button === 0 && !e.shiftKey ? hitTest(sx, sy) : null;
       if (hit) {
+        morph.active = false;
+        morph.edgeDraw = 1;
         draggingNode = hit;
         hit.fx = hit.x; hit.fy = hit.y; hit.fz = hit.z;
         stage.style.cursor = 'grabbing';
         wakeSim(0.32);
-      } else if (e.shiftKey || e.button === 1 || !opts.is3D) {
+      } else if (e.shiftKey || e.button === 1 || opts.layout === 'flat') {
         inspectorPinned = false;
         renderInspector(null);
         panning = true;
@@ -901,6 +1147,7 @@
       } else {
         inspectorPinned = false;
         renderInspector(null);
+        syncCameraButtons(null);
         orbiting = true;
         stage.style.cursor = 'grabbing';
       }
@@ -918,16 +1165,17 @@
         if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) > 4) movedEnough = true;
 
         const basis = getCameraBasis();
+        const isFlat = opts.layout === 'flat';
 
         if (draggingNode) {
           const depth = draggingNode.proj?.depth || cam.dist;
           const worldPerPx = depth / cam.fov;
           draggingNode.fx += (basis.right.x * dx - basis.up.x * dy) * worldPerPx;
           draggingNode.fy += (basis.right.y * dx - basis.up.y * dy) * worldPerPx;
-          if (opts.is3D) draggingNode.fz += (basis.right.z * dx - basis.up.z * dy) * worldPerPx;
+          if (!isFlat) draggingNode.fz += (basis.right.z * dx - basis.up.z * dy) * worldPerPx;
           draggingNode.x = draggingNode.fx;
           draggingNode.y = draggingNode.fy;
-          draggingNode.z = opts.is3D ? draggingNode.fz : 0;
+          draggingNode.z = isFlat ? 0 : draggingNode.fz;
           wakeSim(0.28);
           return;
         }
@@ -936,7 +1184,7 @@
           const worldPerPx = cam.dist / cam.fov;
           cam.tx -= (basis.right.x * dx - basis.up.x * dy) * worldPerPx;
           cam.ty -= (basis.right.y * dx - basis.up.y * dy) * worldPerPx;
-          if (opts.is3D) cam.tz -= (basis.right.z * dx - basis.up.z * dy) * worldPerPx;
+          if (!isFlat) cam.tz -= (basis.right.z * dx - basis.up.z * dy) * worldPerPx;
           draw();
           return;
         }
@@ -946,7 +1194,7 @@
           cam.vYaw = -dx * sens;
           cam.vPitch = dy * sens;
           cam.yaw += cam.vYaw;
-          cam.pitch = Math.max(-1.28, Math.min(1.28, cam.pitch + cam.vPitch));
+          cam.pitch = Math.max(-1.35, Math.min(1.35, cam.pitch + cam.vPitch));
           draw();
           return;
         }
@@ -972,7 +1220,7 @@
       if (orbiting) {
         orbiting = false;
         stage.style.cursor = hovered ? 'pointer' : 'grab';
-        if (Math.abs(cam.vYaw) > 0.0005 || Math.abs(cam.vPitch) > 0.0005) wakeSim(0.01);
+        if (Math.abs(cam.vYaw) > 0.0005 || Math.abs(cam.vPitch) > 0.0005) ensureLoop();
       }
       if (panning) {
         panning = false;
@@ -985,13 +1233,13 @@
 
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
-      cam.goalDist = null;
+      if (dyn) dyn.stop(cam);
       const factor = Math.exp(e.deltaY * 0.0014);
       cam.dist = Math.max(150, Math.min(1800, cam.dist * factor));
       draw();
     }, { passive: false });
 
-    // Busca semântica vetorial ao vivo (voa a câmera 3D para a vizinhança mais próxima)
+    // Busca vetorial semântica
     async function runSemanticQuery(q) {
       opts.query = q.trim().toLowerCase();
       clearQBtn.hidden = !opts.query;
@@ -1043,76 +1291,102 @@
       filterInput.focus();
     });
 
-    // Controles do HUD
+    // Eventos do painel lateral
+    container.querySelectorAll('[data-g-toggle-panel]').forEach((b) => {
+      b.addEventListener('click', togglePanel);
+    });
+    container.querySelector('[data-g-generate]')?.addEventListener('click', generateDynamicMap);
+    container.querySelector('[data-g-fit]')?.addEventListener('click', () => fitView(true));
+    container.querySelector('[data-g-reset]')?.addEventListener('click', () => {
+      syncCameraButtons('front');
+      fitView(true, opts.layout === 'flat' ? { yaw: 0, pitch: 0 } : { yaw: 0.48, pitch: 0.28 });
+    });
+
+    container.querySelectorAll('[data-g-layout]').forEach((btn) => {
+      btn.addEventListener('click', () => setLayout(btn.dataset.gLayout));
+    });
+
+    container.querySelectorAll('[data-g-cam]').forEach((btn) => {
+      btn.addEventListener('click', () => setCameraPreset(btn.dataset.gCam));
+    });
+
     container.querySelectorAll('[data-g-toggle]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const key = btn.dataset.gToggle;
         opts[key] = !opts[key];
         btn.classList.toggle('is-on', opts[key]);
+        btn.classList.toggle('is-active', opts[key]);
         rebuildVisibleGraph();
-        wakeSim(0.42);
+        if (key === 'orphans') {
+          computeLayoutTargets(opts.layout);
+          startDynamicsMorph('morph', { fromCore: false });
+        } else {
+          wakeSim(0.32);
+        }
         draw();
       });
-    });
-
-    mode3dBtn?.addEventListener('click', () => {
-      opts.is3D = !opts.is3D;
-      mode3dBtn.textContent = opts.is3D ? '3D' : '2D';
-      mode3dBtn.classList.toggle('is-on', opts.is3D);
-      if (opts.is3D) {
-        cam.goalYaw = 0.52;
-        cam.goalPitch = 0.34;
-        hintEl.textContent = 'Arraste para orbitar 3D · Scroll zoom · Clique abre nota';
-      } else {
-        cam.goalYaw = 0;
-        cam.goalPitch = 0;
-        hintEl.textContent = 'Arraste para mover · Scroll zoom · Clique abre nota';
-      }
-      wakeSim(0.55);
-      fitView(true);
     });
 
     spinBtn?.addEventListener('click', () => {
       opts.spin = !opts.spin;
       spinBtn.classList.toggle('is-active', opts.spin);
       if (opts.spin) {
-        if (!opts.is3D) mode3dBtn?.click();
-        wakeSim(0.01);
+        if (opts.layout === 'flat') setLayout('3d');
+        ensureLoop();
       }
     });
 
-    container.querySelector('[data-g-generate]')?.addEventListener('click', generateObsidianMap);
-    container.querySelector('[data-g-fit]')?.addEventListener('click', () => {
-      if (opts.is3D) {
-        cam.goalYaw = 0.52;
-        cam.goalPitch = 0.34;
+    physicsBtn?.addEventListener('click', () => {
+      opts.physics = !opts.physics;
+      physicsBtn.classList.toggle('is-active', opts.physics);
+      const ic = physicsBtn.querySelector('i');
+      if (ic) {
+        ic.setAttribute('data-lucide', opts.physics ? 'play' : 'pause');
+        hooks.renderIcons(physicsBtn);
       }
-      fitView(true);
+      if (opts.physics) wakeSim(0.38);
     });
+
+    // Atalhos de teclado dedicados ao espaço 3D (1-4, F, R, Espaço, G, H, C)
+    const onGraphKeyDown = (e) => {
+      if (destroyed || e.metaKey || e.ctrlKey || e.altKey) return;
+      const active = document.activeElement;
+      if (active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) return;
+      if (document.querySelector('#palette:not([hidden]), #vaultModal:not([hidden])')) return;
+
+      const k = e.key.toLowerCase();
+      if (k === '1') { e.preventDefault(); setLayout('3d'); }
+      else if (k === '2') { e.preventDefault(); setLayout('sphere'); }
+      else if (k === '3') { e.preventDefault(); setLayout('radial'); }
+      else if (k === '4') { e.preventDefault(); setLayout('flat'); }
+      else if (k === 'f') { e.preventDefault(); fitView(true); }
+      else if (k === 'r') { e.preventDefault(); spinBtn?.click(); }
+      else if (k === 'g') { e.preventDefault(); generateDynamicMap(); }
+      else if (k === 'h') { e.preventDefault(); togglePanel(); }
+      else if (k === 'c') { e.preventDefault(); container.querySelector('[data-g-toggle="clusters"]')?.click(); }
+      else if (e.code === 'Space') { e.preventDefault(); physicsBtn?.click(); }
+    };
+    window.addEventListener('keydown', onGraphKeyDown);
 
     const ro = new ResizeObserver(resize);
     ro.observe(stage);
 
-    // Boot inicial: pré-estabiliza posições 3D semânticas e posiciona câmera
+    // Boot inicial: entra com um bloom suave de dynamics.js
     rebuildVisibleGraph();
+    computeLayoutTargets('3d');
     resize();
-    for (let i = 0; i < 80; i++) tick();
-    fitView(false);
-    if (!hooks.prefersReducedMotion()) {
-      alpha = 0.22;
-      rafId = requestAnimationFrame(loop);
-    } else {
-      alpha = 0;
-      draw();
-    }
+    fitView(false, { yaw: 0.48, pitch: 0.28 }, true);
+    startDynamicsMorph('generate', { fromCore: true });
 
     return {
       destroy() {
         destroyed = true;
+        if (dyn) dyn.stop(cam);
         clearTimeout(searchTimer);
         clearTimeout(hideInspectorTimer);
         if (rafId) cancelAnimationFrame(rafId);
         ro.disconnect();
+        window.removeEventListener('keydown', onGraphKeyDown);
         lightMedia.removeEventListener('change', onThemeChange);
         window.removeEventListener('vault:tag-colors-change', onThemeChange);
       },
