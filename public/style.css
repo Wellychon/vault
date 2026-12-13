@@ -1470,8 +1470,74 @@ html.tag-colors .tag-chip[data-tag-tone="7"], html.tag-colors .doc .tag[data-tag
 .doc blockquote p { margin: 0; }
 .doc hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 .doc code { font: 400 0.84em var(--font-mono); background: var(--bg-elevated); padding: 0.15em 0.45em; border-radius: var(--radius-sm); }
-.doc pre { background: var(--bg-chrome); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; overflow-x: auto; margin: 0 0 1.2em; }
-.doc pre code { background: none; padding: 0; font-size: 13px; line-height: 1.6; outline: none; display: block; }
+.doc pre {
+  position: relative;
+  background: var(--bg-chrome);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px 46px 14px 16px;
+  overflow: hidden;
+  margin: 0 0 1.2em;
+}
+.doc pre[data-lang]:not([data-lang=""]) {
+  padding-top: 34px;
+}
+.doc pre[data-lang]:not([data-lang=""])::before {
+  content: attr(data-lang);
+  position: absolute;
+  top: 10px;
+  left: 16px;
+  font: 500 11px/1 var(--font-ui);
+  letter-spacing: 0.04em;
+  text-transform: lowercase;
+  color: var(--muted);
+  pointer-events: none;
+  user-select: none;
+}
+.doc pre code {
+  background: none;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  outline: none;
+  display: block;
+  overflow-x: auto;
+}
+.code-copy-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  display: inline-grid;
+  place-items: center;
+  opacity: 0.72;
+  cursor: pointer;
+  user-select: none;
+  z-index: 2;
+  transition: opacity var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.code-copy-btn svg.lucide { width: 13.5px; height: 13.5px; }
+.doc pre:hover .code-copy-btn,
+.code-copy-btn:focus-visible,
+.code-copy-btn.is-copied {
+  opacity: 1;
+}
+.code-copy-btn:hover {
+  background: var(--active);
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.code-copy-btn:active { transform: scale(0.94); }
+.code-copy-btn.is-copied {
+  background: var(--active);
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
 .doc img { max-width: 100%; border-radius: var(--radius); }
 .doc table { border-collapse: collapse; width: 100%; margin: 0 0 1.2em; font-size: 14px; }
 .doc th, .doc td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); outline: none; }

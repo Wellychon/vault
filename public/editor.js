@@ -126,7 +126,7 @@
         i++;
         while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
         i++;
-        out.push(`<pre data-lang="${esc(lang)}"><code>${esc(buf.join('\n'))}</code></pre>`);
+        out.push(`<pre data-lang="${esc(lang)}"><button class="code-copy-btn" type="button" contenteditable="false" data-copy-code data-tooltip="Copiar código" aria-label="Copiar código"><i data-lucide="copy"></i></button><code>${esc(buf.join('\n'))}</code></pre>`);
         continue;
       }
 
@@ -827,8 +827,77 @@
       }
     }
 
+    async function copyTextToClipboard(text) {
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+          return true;
+        }
+      } catch {}
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        ta.style.pointerEvents = 'none';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        ta.remove();
+        return ok;
+      } catch {
+        return false;
+      }
+    }
+
+    function createCopyCodeBtn() {
+      const btn = document.createElement('button');
+      btn.className = 'code-copy-btn';
+      btn.type = 'button';
+      btn.setAttribute('contenteditable', 'false');
+      btn.setAttribute('data-copy-code', '');
+      btn.dataset.tooltip = 'Copiar código';
+      btn.setAttribute('aria-label', 'Copiar código');
+      btn.innerHTML = '<i data-lucide="copy"></i>';
+      return btn;
+    }
+
+    function decorateCodeBlocks(root) {
+      if (!root) return;
+      for (const pre of root.querySelectorAll('pre')) {
+        if (!pre.querySelector('[data-copy-code]')) {
+          pre.insertBefore(createCopyCodeBtn(), pre.firstChild);
+        }
+      }
+      hooks.renderIcons(root);
+    }
+
+    async function triggerCopyCode(pre, btn) {
+      const text = pre?.querySelector('code')?.textContent ?? '';
+      const ok = await copyTextToClipboard(text);
+      if (!ok) {
+        hooks.notify('Não foi possível copiar o código');
+        return;
+      }
+      if (btn) {
+        btn.classList.add('is-copied');
+        btn.dataset.tooltip = 'Copiado';
+        btn.innerHTML = '<i data-lucide="check"></i>';
+        hooks.renderIcons(btn);
+        clearTimeout(btn._copyTimer);
+        btn._copyTimer = setTimeout(() => {
+          btn.classList.remove('is-copied');
+          btn.dataset.tooltip = 'Copiar código';
+          btn.innerHTML = '<i data-lucide="copy"></i>';
+          hooks.renderIcons(btn);
+        }, 1600);
+      }
+      hooks.notify('Código copiado');
+    }
+
     /* ───────── Transformação / Inserção de Blocos (Notion-like) ───────── */
-    function insertOrConvertBlock(type, explicitBlock = null) {
+    function insertOrConvertBlock(type, explicitBlock = null, extra = {}) {
       const bodyEl = currentEl?.querySelector('.doc-body');
       if (!bodyEl) return;
       bodyEl.focus();
@@ -905,10 +974,13 @@
       }
       if (type === 'code') {
         const pre = document.createElement('pre');
+        if (extra.lang) pre.dataset.lang = extra.lang;
+        const btn = createCopyCodeBtn();
         const code = document.createElement('code');
         code.textContent = block ? block.textContent : '';
-        pre.append(code);
+        pre.append(btn, code);
         replaceWith(pre, code);
+        hooks.renderIcons(pre);
         return;
       }
       if (type === 'hr') {
@@ -1030,7 +1102,12 @@
         if (/^[-*]\s/.test(t)) { block.textContent = t.slice(2); insertOrConvertBlock('ul', block); return; }
         if (/^1\.\s/.test(t)) { block.textContent = t.slice(3); insertOrConvertBlock('ol', block); return; }
         if (/^---\s?$/.test(t)) { block.innerHTML = ''; insertOrConvertBlock('hr', block); return; }
-        if (/^```\s?$/.test(t)) { block.textContent = ''; insertOrConvertBlock('code', block); return; }
+        const codeFence = t.match(/^```([a-z0-9_+-]*)\s$/i);
+        if (codeFence || /^```$/.test(t)) {
+          block.textContent = '';
+          insertOrConvertBlock('code', block, { lang: codeFence ? codeFence[1] : '' });
+          return;
+        }
       }
 
       // Regras inline no nó de texto atual: **bold**, *italic*, ~~del~~, `code`, ==grifo==
@@ -1104,6 +1181,7 @@
       if (r) savedRange = r.cloneRange();
       const hasSel = Boolean(r && !r.collapsed && r.toString().trim());
       const clickedBlock = getClosestBlock(e.target, bodyEl);
+      const clickedPre = e.target.closest('pre');
 
       ctxMenu.innerHTML = `
         ${hasSel ? `
@@ -1148,6 +1226,7 @@
           <button class="ctx-chip" data-ctx-block="table"><i data-lucide="table"></i><span>Tabela</span></button>
         </div>
         <div class="ctx-sep"></div>
+        ${clickedPre ? '<button class="ctx-item" data-ctx-note="copy-code"><i data-lucide="copy"></i><span>Copiar bloco de código</span></button>' : ''}
         <button class="ctx-item" data-ctx-note="toggle-raw"><i data-lucide="file-code"></i><span>${rawMode ? 'Voltar à edição visual' : 'Editar Markdown bruto'}</span></button>
         <button class="ctx-item" data-ctx-note="copy-md"><i data-lucide="copy"></i><span>Copiar como Markdown</span></button>
         <button class="ctx-item" data-ctx-note="duplicate"><i data-lucide="copy-plus"></i><span>Duplicar nota</span></button>
@@ -1155,6 +1234,7 @@
       `;
 
       ctxMenu._targetBlock = clickedBlock;
+      ctxMenu._targetPre = clickedPre;
       hooks.renderIcons(ctxMenu);
       ctxMenu.hidden = false;
       const pointRect = { top: e.clientY, bottom: e.clientY, left: e.clientX, right: e.clientX, width: 0, height: 0 };
@@ -1293,9 +1373,12 @@
 
       const act = e.target.closest('[data-ctx-note]');
       if (act) {
+        const targetPre = ctxMenu._targetPre;
         hideCtx();
         const a = act.dataset.ctxNote;
-        if (a === 'toggle-raw') toggleRawMode();
+        if (a === 'copy-code' && targetPre) {
+          await triggerCopyCode(targetPre, targetPre.querySelector('[data-copy-code]'));
+        } else if (a === 'toggle-raw') toggleRawMode();
         else if (a === 'copy-md') {
           await navigator.clipboard?.writeText(buildFullMarkdown()).catch(() => {});
           hooks.notify('Markdown copiado');
@@ -1351,9 +1434,21 @@
     function mountEditableBody(bodyWrap, bodyMd) {
       bodyWrap.innerHTML = `<div class="doc-body" contenteditable="true" spellcheck="true" data-placeholder="Digite '/' para comandos ou comece a escrever…">${renderMarkdown(bodyMd, currentNote.path, hooks)}</div>`;
       const bodyEl = bodyWrap.querySelector('.doc-body');
+      decorateCodeBlocks(bodyEl);
 
-      // Clique em checkbox de tarefa alterna diretamente e salva
+      bodyEl.addEventListener('mousedown', (e) => {
+        if (e.target.closest('[data-copy-code]')) e.preventDefault();
+      });
+
+      // Clique em botão de copiar código, checkbox de tarefa ou wikilink
       bodyEl.addEventListener('click', (e) => {
+        const copyBtn = e.target.closest('[data-copy-code]');
+        if (copyBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          triggerCopyCode(copyBtn.closest('pre'), copyBtn);
+          return;
+        }
         const box = e.target.closest('i.box');
         if (box) {
           e.preventDefault();
@@ -1503,6 +1598,9 @@
       flushSave,
       openNoteContextMenu,
       updateOutline,
+      isDirty: () => dirty,
+      isRawMode: () => rawMode,
+      getCurrentPath: () => currentNote?.path || null,
       isFocused: () => Boolean(currentEl && currentEl.contains(document.activeElement)),
     };
   }

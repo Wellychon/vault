@@ -1172,14 +1172,17 @@ async function openRecentAcrossVaults(vaultPath, notePath) {
   await openNoteInTab(notePath);
 }
 
-async function showHomeDashboard() {
+async function showHomeDashboard({ silent = false } = {}) {
   if (editor) editor.unmount();
   state.current = null;
+  state.currentRaw = '';
   $('#app').classList.remove('is-idle');
   $('#topbar').classList.add('empty-bar');
   $('#crumbs').textContent = '';
   $('#status').textContent = '';
   $('#scrollTopBtn').hidden = true;
+
+  const prevScroll = silent ? $('#page').scrollTop : 0;
 
   const [vaultsRes, recentsRes] = await Promise.all([
     api('/api/vaults').catch(() => ({ vaults: state.vaults })),
@@ -1237,7 +1240,8 @@ async function showHomeDashboard() {
   </div>`, { dashboard: true });
 
   renderIcons($('#page'));
-  animateOpenDoc($('#page .home-dash'));
+  if (silent) $('#page').scrollTop = prevScroll;
+  else animateOpenDoc($('#page .home-dash'));
   syncActiveTreeRow(null);
 }
 
@@ -1289,14 +1293,16 @@ function showHome() {
   syncActiveTreeRow(null);
 }
 
-function showNote(path) {
+function showNote(path, { preserveScroll = false, silent = false } = {}) {
   const note = state.notes.find((n) => n.path === path);
   if (!note) return showHome();
+  const prevScroll = preserveScroll ? $('#page').scrollTop : 0;
   state.current = note;
+  state.currentRaw = (note.frontmatter || '') + (note.body || '');
   $('#topbar').classList.remove('empty-bar');
-  $('#status').textContent = '';
+  if (!silent) $('#status').textContent = '';
   $('#crumbs').textContent = note.path.replace(/\.md$/i, '').split('/').join('  /  ');
-  $('#scrollTopBtn').hidden = true;
+  if (!preserveScroll) $('#scrollTopBtn').hidden = true;
 
   let body = note.body;
   const h1 = body.match(/^\s*#\s+(.+)\n?/);
@@ -1314,9 +1320,189 @@ function showNote(path) {
 
   const docEl = $('#page .doc');
   if (editor) editor.mount(docEl, note, body);
-  animateOpenDoc(docEl);
+  if (preserveScroll) $('#page').scrollTop = prevScroll;
+  if (!silent) animateOpenDoc(docEl);
   syncActiveTreeRow(note.path);
   scheduleIdleQuiet();
+}
+
+/* ───────── Atualização Automática em Tempo Real (SSE + Focus) ───────── */
+let liveSyncBusy = false;
+let liveSyncQueued = false;
+let lastFocusSyncAt = 0;
+
+function normalizeRawMd(s) {
+  return String(s || '').replace(/\r\n/g, '\n').trim();
+}
+
+function vaultTreeFingerprint() {
+  const noteSig = state.notes.map((n) => `${n.path}|${n.title}`).sort().join('\n');
+  const folderSig = [...state.folders].sort().join('\n');
+  return `${state.vaultPath}\n---\n${folderSig}\n---\n${noteSig}`;
+}
+
+function vaultTagsFingerprint() {
+  return [...new Set(state.notes.flatMap((n) => n.tags))].sort().join(',');
+}
+
+function vaultGraphFingerprint() {
+  return state.notes
+    .map((n) => `${n.path}:${n.links.join(',')}:${n.tags.join(',')}`)
+    .sort()
+    .join('\n');
+}
+
+async function syncVaultLive(eventData = {}) {
+  if (isStandbyWindow) return;
+  if (liveSyncBusy) {
+    liveSyncQueued = true;
+    return;
+  }
+  liveSyncBusy = true;
+  try {
+    const prevVault = state.vaultPath;
+    const prevTreeSig = vaultTreeFingerprint();
+    const prevTagsSig = vaultTagsFingerprint();
+    const prevGraphSig = vaultGraphFingerprint();
+    const prevNotesSig = state.notes.map((n) => `${n.path}:${Math.round(n.mtime)}`).sort().join('|');
+    const prevCurrentPath = state.current?.path || null;
+
+    await loadVault();
+
+    // Outro cofre passou a ser o ativo (ex.: trocado por outra janela)
+    if (state.vaultPath !== prevVault) {
+      restoreOpenFolders();
+      restoreTabsState();
+      renderTree();
+      renderTags();
+      await activateTab(state.activeTabId);
+      return;
+    }
+
+    const treeChanged = vaultTreeFingerprint() !== prevTreeSig;
+    const tagsChanged = vaultTagsFingerprint() !== prevTagsSig;
+    const graphChanged = vaultGraphFingerprint() !== prevGraphSig;
+    const anyFileChanged = state.notes.map((n) => `${n.path}:${Math.round(n.mtime)}`).sort().join('|') !== prevNotesSig;
+
+    if (treeChanged) {
+      renderTree();
+      // Atualiza guias abertas se algum arquivo foi removido externamente
+      const validPaths = new Set(state.notes.map((n) => n.path));
+      let tabsChanged = false;
+      for (const tab of state.tabs) {
+        if (tab.path && !validPaths.has(tab.path)) {
+          tab.path = null;
+          tabsChanged = true;
+        }
+      }
+      if (tabsChanged) {
+        saveTabsState();
+        renderTabs();
+      }
+    }
+
+    if (tagsChanged) {
+      if (state.tag && !state.notes.some((n) => n.tags.includes(state.tag))) {
+        state.tag = null;
+        renderTree();
+      }
+      renderTags();
+    }
+
+    if (!$('#palette').hidden && (treeChanged || anyFileChanged)) {
+      runSearch();
+    }
+
+    // Atualiza a tela ativa de acordo com o que está aberto
+    if (state.activeTabId === HOME_TAB_ID) {
+      if (treeChanged || anyFileChanged || eventData.reason === 'focus') {
+        await showHomeDashboard({ silent: true });
+      }
+      return;
+    }
+
+    if (state.activeTabId === GRAPH_TAB_ID) {
+      if (graphChanged || treeChanged) {
+        await showGraphView();
+      }
+      return;
+    }
+
+    if (prevCurrentPath) {
+      const fresh = state.notes.find((n) => n.path === prevCurrentPath);
+      if (!fresh) {
+        state.current = null;
+        state.currentRaw = '';
+        showHome();
+        notify('Nota aberta foi removida externamente');
+        return;
+      }
+
+      const freshRaw = (fresh.frontmatter || '') + (fresh.body || '');
+      const contentChanged = normalizeRawMd(freshRaw) !== normalizeRawMd(state.currentRaw);
+
+      if (contentChanged) {
+        if (editor?.isDirty?.()) {
+          $('#status').textContent = 'Alterado externamente';
+        } else {
+          showNote(fresh.path, { preserveScroll: true, silent: true });
+          $('#status').textContent = 'Atualizado';
+          setTimeout(() => {
+            if ($('#status')?.textContent === 'Atualizado') $('#status').textContent = '';
+          }, 1600);
+        }
+      } else {
+        // Mantém referência atualizada sem mexer no DOM do editor (zero salto de cursor)
+        state.current = fresh;
+      }
+    }
+  } catch {
+    // Falha transitória de rede/disco: ignora até próximo evento
+  } finally {
+    liveSyncBusy = false;
+    if (liveSyncQueued) {
+      liveSyncQueued = false;
+      syncVaultLive();
+    }
+  }
+}
+
+function initLiveSync() {
+  if (typeof EventSource === 'function') {
+    let es = null;
+    let reconnectTimer = null;
+    const connect = () => {
+      if (es) { try { es.close(); } catch {} }
+      es = new EventSource('/api/events');
+      es.addEventListener('vault-change', (ev) => {
+        let payload = {};
+        try { payload = JSON.parse(ev.data || '{}'); } catch {}
+        syncVaultLive(payload);
+      });
+      es.onerror = () => {
+        if (es.readyState === EventSource.CLOSED) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = setTimeout(connect, 2500);
+        }
+      };
+    };
+    connect();
+    window.addEventListener('beforeunload', () => {
+      clearTimeout(reconnectTimer);
+      try { es?.close(); } catch {}
+    });
+  }
+
+  // Fallback silencioso ao voltar para a janela do app (ex.: após acordar o Mac)
+  const syncOnFocus = () => {
+    if (document.visibilityState === 'hidden') return;
+    const now = Date.now();
+    if (now - lastFocusSyncAt < 1500) return;
+    lastFocusSyncAt = now;
+    syncVaultLive({ reason: 'focus' });
+  };
+  window.addEventListener('focus', syncOnFocus);
+  document.addEventListener('visibilitychange', syncOnFocus);
 }
 
 /* ───────── Operações de Nota (Renomear, Duplicar, Apagar, Menu Lateral) ───────── */
@@ -2375,6 +2561,7 @@ if (nativeApp?.onAction) {
     prefersReducedMotion,
     onStatus: (text) => { $('#status').textContent = text; },
     onSave: async (notePath, content) => {
+      if (state.current?.path === notePath) state.currentRaw = content;
       await put('PUT', notePath, content);
       const note = state.notes.find((n) => n.path === notePath);
       if (note) {
@@ -2402,6 +2589,7 @@ if (nativeApp?.onAction) {
   initSidebar();
   initUltraWide();
   initTabDragging();
+  initLiveSync();
 
   if (isDetachedWindow || isStandbyWindow) {
     // Abertura instantânea para janelas soltas / pré-aquecidas (zero atraso artificial)

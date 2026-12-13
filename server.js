@@ -15,6 +15,69 @@ const PUBLIC = path.join(__dirname, 'public');
 
 const IGNORED_DIRS = new Set(['node_modules', 'dist', 'build', '.git', '.obsidian', '.trash']);
 
+// Monitoramento em tempo real (fs.watch recursivo + Server-Sent Events)
+const sseClients = new Set();
+let vaultWatcher = null;
+let watchDebounce = null;
+const pendingChanges = new Set();
+
+function shouldIgnoreWatchPath(rel) {
+  if (!rel) return false;
+  const norm = String(rel).replace(/\\/g, '/');
+  const parts = norm.split('/').filter(Boolean);
+  for (const seg of parts) {
+    if (seg.startsWith('.') || IGNORED_DIRS.has(seg)) return true;
+  }
+  const base = parts[parts.length - 1] || '';
+  if (/(?:~|\.tmp|\.swp|\.swx|\.part)$/i.test(base)) return true;
+  return false;
+}
+
+function broadcastVaultEvent(eventName, payload) {
+  if (!sseClients.size) return;
+  const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const client of [...sseClients]) {
+    try {
+      client.write(frame);
+    } catch {
+      sseClients.delete(client);
+    }
+  }
+}
+
+function stopVaultWatcher() {
+  clearTimeout(watchDebounce);
+  watchDebounce = null;
+  pendingChanges.clear();
+  if (vaultWatcher) {
+    try { vaultWatcher.close(); } catch {}
+    vaultWatcher = null;
+  }
+}
+
+function startVaultWatcher() {
+  stopVaultWatcher();
+  if (!VAULT || !fs.existsSync(VAULT)) return;
+  try {
+    vaultWatcher = fs.watch(VAULT, { recursive: true }, (_eventType, filename) => {
+      const rel = filename ? String(filename).replace(/\\/g, '/') : '';
+      if (rel && shouldIgnoreWatchPath(rel)) return;
+      if (rel) pendingChanges.add(rel);
+      clearTimeout(watchDebounce);
+      watchDebounce = setTimeout(() => {
+        const paths = [...pendingChanges];
+        pendingChanges.clear();
+        broadcastVaultEvent('vault-change', { vault: VAULT, reason: 'fs', paths, ts: Date.now() });
+      }, 160);
+    });
+    vaultWatcher.on('error', () => {
+      // Evita queda do servidor caso a pasta seja movida temporariamente
+    });
+  } catch {
+    // Fallback silencioso se o SO não suportar watch recursivo
+  }
+}
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -315,6 +378,8 @@ function switchVault(targetPath, { create = false } = {}) {
 
   VAULT = abs;
   registerVault(abs);
+  startVaultWatcher();
+  broadcastVaultEvent('vault-change', { vault: VAULT, reason: 'vault-switch', paths: [], ts: Date.now() });
   if (typeof ON_VAULT_CHANGE === 'function') ON_VAULT_CHANGE(VAULT);
   return listVaultsPayload();
 }
@@ -331,6 +396,8 @@ function removeVault(targetPath) {
     const next = remaining.find((v) => isDirectory(v.path)) || remaining[0];
     VAULT = next.path;
     cfg.vault = VAULT;
+    startVaultWatcher();
+    broadcastVaultEvent('vault-change', { vault: VAULT, reason: 'vault-switch', paths: [], ts: Date.now() });
     if (typeof ON_VAULT_CHANGE === 'function') ON_VAULT_CHANGE(VAULT);
   }
   writeConfig(cfg);
@@ -475,6 +542,19 @@ async function api(req, res, url) {
     return send(res, 200, { ok: true, path: tClean });
   }
 
+  if (url.pathname === '/api/events' && req.method === 'GET') {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      'Connection': 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.write(`event: connected\ndata: ${JSON.stringify({ vault: VAULT, ts: Date.now() })}\n\n`);
+    sseClients.add(res);
+    req.on('close', () => { sseClients.delete(res); });
+    return;
+  }
+
   if (url.pathname === '/api/graph' && req.method === 'GET') {
     return send(res, 200, buildVaultGraph());
   }
@@ -562,8 +642,23 @@ function start(vaultDir, port = 0, options = {}) {
   VAULT = path.resolve(expandHome(vaultDir));
   fs.mkdirSync(VAULT, { recursive: true });
   registerVault(VAULT);
+  startVaultWatcher();
+  const heartbeat = setInterval(() => {
+    for (const client of [...sseClients]) {
+      try { client.write(': ping\n\n'); } catch { sseClients.delete(client); }
+    }
+  }, 25000);
+  if (heartbeat.unref) heartbeat.unref();
   return new Promise((resolve) => {
     const server = createServer();
+    server.on('close', () => {
+      clearInterval(heartbeat);
+      stopVaultWatcher();
+      for (const client of [...sseClients]) {
+        try { client.end(); } catch {}
+      }
+      sseClients.clear();
+    });
     server.listen(port, '127.0.0.1', () => resolve({
       server,
       port: server.address().port,
