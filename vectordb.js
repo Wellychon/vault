@@ -13,6 +13,7 @@ const INDEX_DIR = process.env.VAULT_INDEX_DIR || path.join(os.homedir(), '.vault
 
 let sqlPromise = null;
 let embedderPromise = null;
+let embedQueue = Promise.resolve();
 let embedderMeta = { ready: false, engine: 'initializing', model: DEFAULT_MODEL, dimensions: DEFAULT_DIMS, error: null };
 
 function sha256(str) {
@@ -240,22 +241,28 @@ async function loadEmbedder(onStatus) {
           error: null,
         };
 
-        return async (texts) => {
-          const out = [];
-          const batchSize = 12;
-          for (let i = 0; i < texts.length; i += batchSize) {
-            const batch = texts.slice(i, i + batchSize);
-            const tensor = await extractor(batch, { pooling: 'mean', normalize: true });
-            const dim = tensor.dims[tensor.dims.length - 1] || DEFAULT_DIMS;
-            embedderMeta.dimensions = dim;
-            for (let b = 0; b < batch.length; b++) {
-              const slice = new Float32Array(dim);
-              const off = b * dim;
-              for (let d = 0; d < dim; d++) slice[d] = tensor.data[off + d];
-              out.push(l2Normalize(slice));
+        return (texts) => {
+          const run = async () => {
+            const out = [];
+            const batchSize = 12;
+            for (let i = 0; i < texts.length; i += batchSize) {
+              const batch = texts.slice(i, i + batchSize);
+              const tensor = await extractor(batch, { pooling: 'mean', normalize: true });
+              const dim = tensor.dims[tensor.dims.length - 1] || DEFAULT_DIMS;
+              embedderMeta.dimensions = dim;
+              for (let b = 0; b < batch.length; b++) {
+                const slice = new Float32Array(dim);
+                const off = b * dim;
+                for (let d = 0; d < dim; d++) slice[d] = tensor.data[off + d];
+                out.push(l2Normalize(slice));
+              }
             }
-          }
-          return out;
+            return out;
+          };
+          // Serializa inferência na sessão ONNX (onnxruntime-node não é seguro para .run() paralelo)
+          const next = embedQueue.catch(() => {}).then(run);
+          embedQueue = next;
+          return next;
         };
       } catch (err) {
         embedderMeta = {
@@ -648,8 +655,9 @@ function createVectorStore({ onStatusChange } = {}) {
     const qVec = embedFn ? (await embedFn([`query: ${q}`]))[0] : null;
     const qTerms = stripAccents(q).split(/[^a-z0-9]+/).filter((w) => w.length >= 2);
     const qFull = stripAccents(q);
+    const wantsNav = /\b(conex|links?|mapa|indice|index|navega|grafo|backlink)\b/.test(qFull);
 
-    // 1. Pontuação neural + lexical por chunk
+    // 1. Pontuação neural + lexical por chunk (penalizando blocos puramente de navegação/wikilinks)
     const scored = hotChunks.map((ch) => {
       const rawCos = qVec ? dotFloat32(qVec, ch.vector) : 0;
       const neural = qVec ? calibrateQueryCosine(rawCos) : 0;
@@ -665,7 +673,24 @@ function createVectorStore({ onStatusChange } = {}) {
       if (ch.heading && stripAccents(ch.heading).includes(qFull)) lex += 0.25;
       lex = Math.min(1, lex);
 
-      const hybrid = qVec ? (neural * 0.78 + lex * 0.22) : lex;
+      let hybrid = qVec ? (neural * 0.78 + lex * 0.22) : lex;
+
+      // Evita que rodapés "## Conexões" ou índices de [[wikilinks]] roubem o Top-K do conteúdo real
+      if (!wantsNav) {
+        const normHeading = stripAccents(ch.heading || '').trim();
+        const isConnHeading = /^(conexoes|links|referencias|ver tambem|see also|related|backlinks|indice|index)$/.test(normHeading);
+        const lines = String(ch.content || '').split('\n').map((l) => l.trim()).filter(Boolean);
+        const wikiLines = lines.filter((l) => /^[-*]\s+.*\[\[[^\]]+\]\]/.test(l)).length;
+        const wikiRatio = lines.length >= 3 ? wikiLines / lines.length : 0;
+        const isIndexFile = /(^|\/)(index|mapa-de-conexoes)\.md$/i.test(ch.docPath || '');
+
+        if (isConnHeading || wikiRatio >= 0.55) {
+          hybrid *= 0.62;
+        } else if (isIndexFile) {
+          hybrid *= 0.80;
+        }
+      }
+
       return { ch, rawCos, neural, lex, score: Math.min(0.99, hybrid) };
     });
 

@@ -15,7 +15,17 @@ let ON_VAULT_CHANGE = null;
 let PICK_FOLDER = null;
 const PUBLIC = path.join(__dirname, 'public');
 
-const IGNORED_DIRS = new Set(['node_modules', 'dist', 'build', '.git', '.obsidian', '.trash']);
+const IGNORED_DIRS = new Set([
+  'node_modules', 'dist', 'build', '.git', '.obsidian', '.trash',
+  'venv', '.venv', '__pycache__', 'target', 'vendor', 'Pods', 'DerivedData',
+]);
+const IGNORED_DIR_EXTS = ['.app', '.framework', '.bundle', '.xcodeproj', '.xcworkspace', '.pkg', '.dmg'];
+
+function isIgnoredDirName(name) {
+  if (!name || name.startsWith('.') || IGNORED_DIRS.has(name)) return true;
+  const lower = name.toLowerCase();
+  return IGNORED_DIR_EXTS.some((ext) => lower.endsWith(ext));
+}
 
 // Monitoramento em tempo real (fs.watch recursivo + Server-Sent Events)
 const sseClients = new Set();
@@ -164,8 +174,9 @@ function httpError(status, message) {
   return e;
 }
 
-function walk(dir, base = '') {
+function walk(dir, base = '', depth = 0, limit = { count: 0, max: 2000 }) {
   const out = [];
+  if (depth > 8 || limit.count >= limit.max) return out;
   let entries;
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -173,17 +184,22 @@ function walk(dir, base = '') {
     return out;
   }
   for (const entry of entries) {
+    if (limit.count >= limit.max) break;
     if (entry.name.startsWith('.')) continue; // .trash, .obsidian, .git…
-    if (entry.isDirectory() && IGNORED_DIRS.has(entry.name)) continue;
+    if (entry.isDirectory() && isIgnoredDirName(entry.name)) continue;
     const rel = base ? `${base}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) out.push(...walk(path.join(dir, entry.name), rel));
-    else if (entry.name.toLowerCase().endsWith('.md')) out.push(rel);
+    if (entry.isDirectory()) out.push(...walk(path.join(dir, entry.name), rel, depth + 1, limit));
+    else if (entry.name.toLowerCase().endsWith('.md')) {
+      limit.count++;
+      out.push(rel);
+    }
   }
   return out;
 }
 
-function walkFolders(dir, base = '') {
+function walkFolders(dir, base = '', depth = 0) {
   const out = [];
+  if (depth > 8) return out;
   let entries;
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -192,10 +208,10 @@ function walkFolders(dir, base = '') {
   }
   for (const entry of entries) {
     if (entry.name.startsWith('.')) continue;
-    if (!entry.isDirectory() || IGNORED_DIRS.has(entry.name)) continue;
+    if (!entry.isDirectory() || isIgnoredDirName(entry.name)) continue;
     const rel = base ? `${base}/${entry.name}` : entry.name;
     out.push(rel);
-    out.push(...walkFolders(path.join(dir, entry.name), rel));
+    out.push(...walkFolders(path.join(dir, entry.name), rel, depth + 1));
   }
   return out;
 }

@@ -20,7 +20,11 @@ const os = require('os');
 const path = require('path');
 const { createVectorStore, calibrateNeuralCosine } = require('./vectordb');
 
-const IGNORED_DIRS = new Set(['node_modules', 'dist', 'build', '.git', '.obsidian', '.trash']);
+const IGNORED_DIRS = new Set([
+  'node_modules', 'dist', 'build', '.git', '.obsidian', '.trash',
+  'venv', '.venv', '__pycache__', 'target', 'vendor', 'Pods', 'DerivedData',
+]);
+const IGNORED_DIR_EXTS = ['.app', '.framework', '.bundle', '.xcodeproj', '.xcworkspace', '.pkg', '.dmg'];
 
 function expandHome(p) {
   if (!p) return '';
@@ -33,16 +37,23 @@ function isDirectory(p) {
   try { return fs.statSync(p).isDirectory(); } catch { return false; }
 }
 
-function walkMarkdown(dir, base = '') {
+function walkMarkdown(dir, base = '', depth = 0, limit = { count: 0, max: 1500 }) {
   const out = [];
+  if (depth > 8 || limit.count >= limit.max) return out;
   let entries;
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
   for (const entry of entries) {
+    if (limit.count >= limit.max) break;
     if (entry.name.startsWith('.')) continue;
-    if (entry.isDirectory() && IGNORED_DIRS.has(entry.name)) continue;
-    const rel = base ? `${base}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) out.push(...walkMarkdown(path.join(dir, entry.name), rel));
-    else if (entry.name.toLowerCase().endsWith('.md')) out.push(rel);
+    if (entry.isDirectory()) {
+      const lower = entry.name.toLowerCase();
+      if (IGNORED_DIRS.has(entry.name) || IGNORED_DIR_EXTS.some((ext) => lower.endsWith(ext))) continue;
+      const rel = base ? `${base}/${entry.name}` : entry.name;
+      out.push(...walkMarkdown(path.join(dir, entry.name), rel, depth + 1, limit));
+    } else if (entry.name.toLowerCase().endsWith('.md')) {
+      limit.count++;
+      out.push(base ? `${base}/${entry.name}` : entry.name);
+    }
   }
   return out;
 }
@@ -425,6 +436,13 @@ async function handleToolCall(name, args = {}) {
 
 /* ───────── Transporte JSON-RPC 2.0 sobre stdio (MCP) ───────── */
 let useContentLengthFraming = false;
+let requestQueue = Promise.resolve();
+
+function enqueueRequest(msg) {
+  requestQueue = requestQueue
+    .catch(() => {})
+    .then(() => processRequest(msg));
+}
 
 function sendMessage(msg) {
   const json = JSON.stringify(msg);
@@ -537,7 +555,7 @@ process.stdin.on('data', (chunk) => {
       const bodyStr = rxBuf.subarray(bodyStart, bodyStart + byteLen).toString('utf8');
       rxBuf = rxBuf.subarray(bodyStart + byteLen);
       useContentLengthFraming = true;
-      try { processRequest(JSON.parse(bodyStr)); } catch (e) { writeStderr('MCP parse error:', e.message); }
+      try { enqueueRequest(JSON.parse(bodyStr)); } catch (e) { writeStderr('MCP parse error:', e.message); }
     } else {
       const nl = rxBuf.indexOf(0x0a);
       if (nl < 0) break;
@@ -545,7 +563,7 @@ process.stdin.on('data', (chunk) => {
       rxBuf = rxBuf.subarray(nl + 1);
       if (!line) continue;
       useContentLengthFraming = false;
-      try { processRequest(JSON.parse(line)); } catch (e) { writeStderr('MCP parse error:', e.message); }
+      try { enqueueRequest(JSON.parse(line)); } catch (e) { writeStderr('MCP parse error:', e.message); }
     }
   }
 });
