@@ -117,12 +117,14 @@ function animateOpenDoc(el) {
 }
 
 const autoAnimControllers = [];
+let treeAnimCtrl = null;
 function initAutoAnimate() {
   if (typeof window.autoAnimate !== 'function') return;
   const opts = { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' };
   for (const el of [$('#tree'), $('#tabsList')]) {
     if (!el) continue;
     const ctrl = window.autoAnimate(el, opts);
+    if (el.id === 'tree') treeAnimCtrl = ctrl;
     if (prefersReducedMotion()) ctrl.disable();
     autoAnimControllers.push(ctrl);
   }
@@ -762,6 +764,11 @@ function syncActiveTreeRow(activePath) {
 
 function renderTree() {
   const el = $('#tree');
+  // Pausa AutoAnimate durante reconstruções em massa / cofres maiores para zero travamento de layout
+  if (treeAnimCtrl) {
+    if (prefersReducedMotion() || state.notes.length > 35) treeAnimCtrl.disable();
+    else treeAnimCtrl.enable();
+  }
   el.innerHTML = '';
   const active = state.current?.path;
 
@@ -1504,11 +1511,11 @@ function initLiveSync() {
     });
   }
 
-  // Fallback silencioso ao voltar para a janela do app (ex.: após acordar o Mac)
+  // Fallback silencioso ao voltar para a janela do app (SSE já entrega eventos ao vivo)
   const syncOnFocus = () => {
     if (document.visibilityState === 'hidden') return;
     const now = Date.now();
-    if (now - lastFocusSyncAt < 1500) return;
+    if (now - lastFocusSyncAt < 8000) return;
     lastFocusSyncAt = now;
     syncVaultLive({ reason: 'focus' });
   };

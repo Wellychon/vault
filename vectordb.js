@@ -84,8 +84,9 @@ function cleanTextForEmbedding(md) {
     .trim();
 }
 
-function chunkMarkdown(note, { maxChars = 1150, overlapChars = 180 } = {}) {
-  const rawBody = String(note.body || '').replace(/\r\n/g, '\n').trim();
+function chunkMarkdown(note, { maxChars = 1150, overlapChars = 180, maxNoteChars = 48000, maxChunks = 48 } = {}) {
+  const fullBody = String(note.body || '').replace(/\r\n/g, '\n').trim();
+  const rawBody = fullBody.length > maxNoteChars ? fullBody.slice(0, maxNoteChars) : fullBody;
   const title = note.title || path.basename(note.path, '.md');
   if (!rawBody) {
     return [{
@@ -156,7 +157,7 @@ function chunkMarkdown(note, { maxChars = 1150, overlapChars = 180 } = {}) {
     if (acc.trim()) chunks.push({ heading: sec.heading, content: acc.trim() });
   }
 
-  return chunks.map((c, idx) => {
+  return chunks.slice(0, maxChunks).map((c, idx) => {
     const clean = cleanTextForEmbedding(c.content);
     const header = c.heading ? `${title} — ${c.heading}` : title;
     const embedText = `passage: ${header}\n${clean}`.slice(0, 1600);
@@ -218,19 +219,20 @@ async function loadEmbedder(onStatus) {
         fs.mkdirSync(MODELS_DIR, { recursive: true });
         env.cacheDir = MODELS_DIR;
 
-        // Prefere carregar 100% offline do cache local; se ainda não existir, baixa 1 única vez
+        // Prefere carregar 100% offline do cache local com limite de 2 threads ONNX (evita 240%+ CPU)
+        const pipeOpts = {
+          dtype: 'q8',
+          device: 'cpu',
+          session_options: { intraOpNumThreads: 2, interOpNumThreads: 1 },
+        };
         let extractor = null;
         try {
           extractor = await pipeline('feature-extraction', DEFAULT_MODEL, {
-            dtype: 'q8',
-            device: 'cpu',
+            ...pipeOpts,
             local_files_only: true,
           });
         } catch {
-          extractor = await pipeline('feature-extraction', DEFAULT_MODEL, {
-            dtype: 'q8',
-            device: 'cpu',
-          });
+          extractor = await pipeline('feature-extraction', DEFAULT_MODEL, pipeOpts);
         }
 
         embedderMeta = {
@@ -607,6 +609,10 @@ function createVectorStore({ onStatusChange } = {}) {
           state: 'indexing',
           progress: { done: i + 1, total: toIndex.length },
         });
+      }
+      // Cede o event loop entre notas para nunca travar respostas nem UI
+      if (toIndex.length > 2) {
+        await new Promise((r) => setTimeout(r, 12));
       }
     }
 

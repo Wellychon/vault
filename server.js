@@ -5,9 +5,23 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFile } = require('child_process');
+const { execFile, fork } = require('child_process');
 const { buildSemanticGraph } = require('./semantic');
 const { createVectorStore } = require('./vectordb');
+
+const GENERIC_SYSTEM_FOLDERS = new Set([
+  path.resolve(os.homedir()),
+  path.resolve(os.homedir(), 'Downloads'),
+  path.resolve(os.homedir(), 'Desktop'),
+  path.resolve(os.homedir(), 'Documents'),
+  '/tmp',
+  '/private/tmp',
+]);
+
+function isGenericSystemFolder(dir) {
+  if (!dir) return false;
+  return GENERIC_SYSTEM_FOLDERS.has(path.resolve(dir));
+}
 
 let VAULT = '';
 let CONFIG_FILE = path.join(os.homedir(), '.vault-app-config.json');
@@ -70,18 +84,21 @@ function stopVaultWatcher() {
 function startVaultWatcher() {
   stopVaultWatcher();
   if (!VAULT || !fs.existsSync(VAULT)) return;
+  const genericRoot = isGenericSystemFolder(VAULT);
   try {
-    vaultWatcher = fs.watch(VAULT, { recursive: true }, (_eventType, filename) => {
+    vaultWatcher = fs.watch(VAULT, { recursive: !genericRoot }, (_eventType, filename) => {
       const rel = filename ? String(filename).replace(/\\/g, '/') : '';
       if (rel && shouldIgnoreWatchPath(rel)) return;
+      if (genericRoot && rel && !rel.toLowerCase().endsWith('.md')) return;
       if (rel) pendingChanges.add(rel);
       clearTimeout(watchDebounce);
       watchDebounce = setTimeout(() => {
+        invalidateWalkCache(VAULT);
         const paths = [...pendingChanges];
         pendingChanges.clear();
         broadcastVaultEvent('vault-change', { vault: VAULT, reason: 'fs', paths, ts: Date.now() });
-        scheduleVectorSync({ delay: 320 });
-      }, 160);
+        scheduleVectorSync({ delay: 450 });
+      }, 200);
     });
     vaultWatcher.on('error', () => {
       // Evita queda do servidor caso a pasta seja movida temporariamente
@@ -174,9 +191,18 @@ function httpError(status, message) {
   return e;
 }
 
-function walk(dir, base = '', depth = 0, limit = { count: 0, max: 2000 }) {
+// Cache leve em memória para evitar varreduras síncronas repetidas de disco (Home, seletor de cofres, foco)
+const walkCache = new Map(); // dir -> { ts, files, folders }
+const noteMetaCache = new Map(); // absPath -> { mtimeMs, size, note }
+
+function invalidateWalkCache(dir) {
+  if (dir) walkCache.delete(path.resolve(dir));
+  else walkCache.clear();
+}
+
+function walkRaw(dir, base = '', depth = 0, maxDepth = 8, limit = { count: 0, max: 2000 }) {
   const out = [];
-  if (depth > 8 || limit.count >= limit.max) return out;
+  if (depth > maxDepth || limit.count >= limit.max) return out;
   let entries;
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -186,20 +212,32 @@ function walk(dir, base = '', depth = 0, limit = { count: 0, max: 2000 }) {
   for (const entry of entries) {
     if (limit.count >= limit.max) break;
     if (entry.name.startsWith('.')) continue; // .trash, .obsidian, .git…
-    if (entry.isDirectory() && isIgnoredDirName(entry.name)) continue;
-    const rel = base ? `${base}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) out.push(...walk(path.join(dir, entry.name), rel, depth + 1, limit));
-    else if (entry.name.toLowerCase().endsWith('.md')) {
+    if (entry.isDirectory()) {
+      if (depth >= maxDepth || isIgnoredDirName(entry.name)) continue;
+      const rel = base ? `${base}/${entry.name}` : entry.name;
+      out.push(...walkRaw(path.join(dir, entry.name), rel, depth + 1, maxDepth, limit));
+    } else if (entry.name.toLowerCase().endsWith('.md')) {
       limit.count++;
-      out.push(rel);
+      out.push(base ? `${base}/${entry.name}` : entry.name);
     }
   }
   return out;
 }
 
-function walkFolders(dir, base = '', depth = 0) {
+function walk(dir, { fresh = false } = {}) {
+  const abs = path.resolve(dir);
+  const hit = !fresh && walkCache.get(abs);
+  if (hit && Date.now() - hit.ts < 3000) return hit.files;
+  // Pastas genéricas do sistema (Downloads, Desktop, ~) só leem .md da raiz para nunca travar em subpastas pesadas
+  const maxDepth = isGenericSystemFolder(abs) ? 0 : 8;
+  const files = walkRaw(abs, '', 0, maxDepth);
+  walkCache.set(abs, { ts: Date.now(), files, folders: hit?.folders || null });
+  return files;
+}
+
+function walkFoldersRaw(dir, base = '', depth = 0, maxDepth = 8) {
   const out = [];
-  if (depth > 8) return out;
+  if (depth >= maxDepth) return out;
   let entries;
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -211,9 +249,19 @@ function walkFolders(dir, base = '', depth = 0) {
     if (!entry.isDirectory() || isIgnoredDirName(entry.name)) continue;
     const rel = base ? `${base}/${entry.name}` : entry.name;
     out.push(rel);
-    out.push(...walkFolders(path.join(dir, entry.name), rel, depth + 1));
+    out.push(...walkFoldersRaw(path.join(dir, entry.name), rel, depth + 1, maxDepth));
   }
   return out;
+}
+
+function walkFolders(dir, { fresh = false } = {}) {
+  const abs = path.resolve(dir);
+  const hit = !fresh && walkCache.get(abs);
+  if (hit && hit.folders && Date.now() - hit.ts < 3000) return hit.folders;
+  const maxDepth = isGenericSystemFolder(abs) ? 0 : 8;
+  const folders = walkFoldersRaw(abs, '', 0, maxDepth);
+  walkCache.set(abs, { ts: Date.now(), files: hit?.files || walkRaw(abs, '', 0, maxDepth), folders });
+  return folders;
 }
 
 function resolveFileToVault(rawFilePath) {
@@ -292,7 +340,114 @@ function listVaultsPayload() {
 let semanticCache = { key: '', index: null };
 let vectorSyncTimer = null;
 
-const vectorStore = createVectorStore({
+// Proxy IPC para rodar SQLite + ONNX 384d em processo filho de baixa prioridade (0ms de bloqueio na UI do Electron)
+function createVectorWorkerProxy({ onStatusChange } = {}) {
+  let child = null;
+  let fallbackStore = null;
+  let reqId = 1;
+  const pending = new Map();
+  let lastStatus = {
+    state: 'idle',
+    engine: 'onnx-local',
+    model: 'Xenova/multilingual-e5-small',
+    dimensions: 384,
+    documents: 0,
+    chunks: 0,
+    totalTokens: 0,
+    dbSizeBytes: 0,
+    dbPath: '',
+    progress: { done: 0, total: 0 },
+    lastIndexedAt: 0,
+    error: null,
+  };
+  let docVectorsBundle = {
+    vectors: new Map(),
+    baseline: 0.80,
+    ready: false,
+    engine: 'onnx-local',
+    model: 'Xenova/multilingual-e5-small',
+    dimensions: 384,
+  };
+
+  function ensureWorker() {
+    if (fallbackStore) return null;
+    if (child && child.connected) return child;
+    try {
+      const workerPath = path.join(__dirname, 'vector-worker.js');
+      child = fork(workerPath, [], {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+        stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      });
+      child.on('message', (msg) => {
+        if (!msg) return;
+        if (msg.type === 'status' && msg.status) {
+          lastStatus = msg.status;
+          if (typeof onStatusChange === 'function') onStatusChange(lastStatus);
+          return;
+        }
+        if (msg.type === 'doc-vectors' && msg.bundle) {
+          const map = new Map();
+          for (const [docPath, arr] of msg.bundle.vectors || []) {
+            map.set(docPath, new Float32Array(arr));
+          }
+          docVectorsBundle = { ...msg.bundle, vectors: map };
+          semanticCache = { key: '', index: null };
+          return;
+        }
+        if (msg.id && pending.has(msg.id)) {
+          const { resolve, reject } = pending.get(msg.id);
+          pending.delete(msg.id);
+          if (msg.ok) resolve(msg.result);
+          else reject(new Error(msg.error || 'Worker vector error'));
+        }
+      });
+      child.on('exit', () => {
+        child = null;
+        for (const [, p] of pending) p.reject(new Error('Vector worker exited'));
+        pending.clear();
+      });
+      return child;
+    } catch {
+      fallbackStore = createVectorStore({ onStatusChange });
+      return null;
+    }
+  }
+
+  function callWorker(action, payload) {
+    const w = ensureWorker();
+    if (!w) {
+      if (action === 'syncVault') return fallbackStore.syncVault(payload.vaultPath, payload.notes, payload.opts);
+      if (action === 'searchChunks') return fallbackStore.searchChunks(payload.query, payload.opts);
+      if (action === 'searchDocuments') return fallbackStore.searchDocuments(payload.query);
+      if (action === 'buildRagContext') return fallbackStore.buildRagContext(payload.query, payload.opts);
+      return Promise.resolve(fallbackStore.getStatus());
+    }
+    return new Promise((resolve, reject) => {
+      const id = reqId++;
+      pending.set(id, { resolve, reject });
+      w.send({ id, action, payload });
+    });
+  }
+
+  return {
+    syncVault: (vaultPath, notes, opts = {}) => callWorker('syncVault', { vaultPath, notes, opts }),
+    searchChunks: (query, opts = {}) => callWorker('searchChunks', { query, opts }),
+    searchDocuments: (query) => callWorker('searchDocuments', { query }),
+    buildRagContext: (query, opts = {}) => callWorker('buildRagContext', { query, opts }),
+    getStatus: () => (fallbackStore ? fallbackStore.getStatus() : { ...lastStatus, progress: { ...lastStatus.progress } }),
+    getDocumentVectors: () => (fallbackStore ? fallbackStore.getDocumentVectors() : docVectorsBundle),
+    close: () => {
+      if (fallbackStore) { try { fallbackStore.close(); } catch {} return; }
+      if (child) {
+        try { child.kill(); } catch {}
+        child = null;
+      }
+      pending.clear();
+    },
+  };
+}
+
+const vectorStore = createVectorWorkerProxy({
   onStatusChange: (st) => {
     // Quando a indexação vetorial termina, invalida cache do grafo para refletir os novos embeddings 384d
     if (st.state === 'ready') semanticCache = { key: '', index: null };
@@ -300,7 +455,7 @@ const vectorStore = createVectorStore({
   },
 });
 
-function scheduleVectorSync({ force = false, delay = 220 } = {}) {
+function scheduleVectorSync({ force = false, delay = 350 } = {}) {
   clearTimeout(vectorSyncTimer);
   vectorSyncTimer = setTimeout(() => {
     if (!VAULT || !fs.existsSync(VAULT)) return;
@@ -372,9 +527,10 @@ function switchVault(targetPath, { create = false } = {}) {
   }
 
   VAULT = abs;
+  invalidateWalkCache(abs);
   registerVault(abs);
   startVaultWatcher();
-  scheduleVectorSync({ delay: 80 });
+  scheduleVectorSync({ delay: 180 });
   broadcastVaultEvent('vault-change', { vault: VAULT, reason: 'vault-switch', paths: [], ts: Date.now() });
   if (typeof ON_VAULT_CHANGE === 'function') ON_VAULT_CHANGE(VAULT);
   return listVaultsPayload();
@@ -408,15 +564,19 @@ function splitFrontmatter(src) {
 
 function indexNote(rel) {
   const abs = path.join(VAULT, rel);
-  const raw = fs.readFileSync(abs, 'utf8');
   const stat = fs.statSync(abs);
+  const cached = noteMetaCache.get(abs);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached.note;
+  }
+  const raw = fs.readFileSync(abs, 'utf8');
   const { frontmatter, body } = splitFrontmatter(raw);
   const h1 = body.match(/^#\s+(.+)$/m);
   const title = path.basename(rel, '.md');
   const noCode = body.replace(/```[\s\S]*?```/g, '').replace(/`[^`]*`/g, '');
   const links = [...noCode.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g)].map((m) => m[1].trim());
   const tags = [...new Set([...noCode.matchAll(/(?:^|\s)#([\p{L}][\p{L}\p{N}_/-]*)/gu)].map((m) => m[1]))];
-  return {
+  const note = {
     path: rel,
     title,
     heading: h1 ? h1[1].trim() : null,
@@ -426,6 +586,8 @@ function indexNote(rel) {
     frontmatter,
     body,
   };
+  noteMetaCache.set(abs, { mtimeMs: stat.mtimeMs, size: stat.size, note });
+  return note;
 }
 
 function readJson(req) {
@@ -497,6 +659,7 @@ async function api(req, res, url) {
       const abs = safe(clean);
       if (fs.existsSync(abs)) throw httpError(409, 'Já existe uma pasta com esse nome');
       fs.mkdirSync(abs, { recursive: true });
+      invalidateWalkCache(VAULT);
       return send(res, 200, { ok: true, path: clean });
     }
     if (req.method === 'DELETE') {
@@ -508,6 +671,7 @@ async function api(req, res, url) {
       const trash = path.join(VAULT, '.trash', trashName);
       fs.mkdirSync(path.dirname(trash), { recursive: true });
       fs.renameSync(abs, trash);
+      invalidateWalkCache(VAULT);
       return send(res, 200, { ok: true, trashName, originalPath: clean });
     }
   }
@@ -522,6 +686,7 @@ async function api(req, res, url) {
     if (fs.existsSync(dstAbs)) throw httpError(409, 'Já existe um item com esse nome');
     fs.mkdirSync(path.dirname(dstAbs), { recursive: true });
     fs.renameSync(srcAbs, dstAbs);
+    invalidateWalkCache(VAULT);
     return send(res, 200, { ok: true, path: originalPath });
   }
 
@@ -631,6 +796,7 @@ async function api(req, res, url) {
     if (srcAbs !== dstAbs && fs.existsSync(dstAbs)) throw httpError(409, 'Já existe uma nota com esse nome');
     fs.mkdirSync(path.dirname(dstAbs), { recursive: true });
     fs.renameSync(srcAbs, dstAbs);
+    invalidateWalkCache(VAULT);
     return send(res, 200, { ok: true, path: to });
   }
 
@@ -647,6 +813,8 @@ async function api(req, res, url) {
       if (req.method === 'POST' && fs.existsSync(abs)) throw httpError(409, 'Já existe uma nota com esse nome');
       fs.mkdirSync(path.dirname(abs), { recursive: true });
       fs.writeFileSync(abs, content);
+      noteMetaCache.delete(abs);
+      if (req.method === 'POST') invalidateWalkCache(VAULT);
       return send(res, 200, { ok: true, path: p });
     }
     if (req.method === 'DELETE') {
@@ -657,6 +825,8 @@ async function api(req, res, url) {
       const trash = path.join(VAULT, '.trash', trashName);
       fs.mkdirSync(path.dirname(trash), { recursive: true });
       fs.renameSync(abs, trash);
+      noteMetaCache.delete(abs);
+      invalidateWalkCache(VAULT);
       return send(res, 200, { ok: true, trashName, originalPath: rel });
     }
   }

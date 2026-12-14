@@ -20,6 +20,22 @@ const os = require('os');
 const path = require('path');
 const { createVectorStore, calibrateNeuralCosine } = require('./vectordb');
 
+// Mantém prioridade de CPU gentil para nunca competir com apps em primeiro plano
+try { os.setPriority(process.pid, 10); } catch {}
+
+const GENERIC_SYSTEM_FOLDERS = new Set([
+  path.resolve(os.homedir()),
+  path.resolve(os.homedir(), 'Downloads'),
+  path.resolve(os.homedir(), 'Desktop'),
+  path.resolve(os.homedir(), 'Documents'),
+  '/tmp',
+  '/private/tmp',
+]);
+
+function isGenericSystemFolder(dir) {
+  return Boolean(dir) && GENERIC_SYSTEM_FOLDERS.has(path.resolve(dir));
+}
+
 const IGNORED_DIRS = new Set([
   'node_modules', 'dist', 'build', '.git', '.obsidian', '.trash',
   'venv', '.venv', '__pycache__', 'target', 'vendor', 'Pods', 'DerivedData',
@@ -37,9 +53,10 @@ function isDirectory(p) {
   try { return fs.statSync(p).isDirectory(); } catch { return false; }
 }
 
-function walkMarkdown(dir, base = '', depth = 0, limit = { count: 0, max: 1500 }) {
+function walkMarkdown(dir, base = '', depth = 0, limit = { count: 0, max: 1500 }, maxDepth = null) {
   const out = [];
-  if (depth > 8 || limit.count >= limit.max) return out;
+  const capDepth = maxDepth === null ? (isGenericSystemFolder(dir) ? 0 : 8) : maxDepth;
+  if (depth > capDepth || limit.count >= limit.max) return out;
   let entries;
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
   for (const entry of entries) {
@@ -47,9 +64,9 @@ function walkMarkdown(dir, base = '', depth = 0, limit = { count: 0, max: 1500 }
     if (entry.name.startsWith('.')) continue;
     if (entry.isDirectory()) {
       const lower = entry.name.toLowerCase();
-      if (IGNORED_DIRS.has(entry.name) || IGNORED_DIR_EXTS.some((ext) => lower.endsWith(ext))) continue;
+      if (depth >= capDepth || IGNORED_DIRS.has(entry.name) || IGNORED_DIR_EXTS.some((ext) => lower.endsWith(ext))) continue;
       const rel = base ? `${base}/${entry.name}` : entry.name;
-      out.push(...walkMarkdown(path.join(dir, entry.name), rel, depth + 1, limit));
+      out.push(...walkMarkdown(path.join(dir, entry.name), rel, depth + 1, limit, capDepth));
     } else if (entry.name.toLowerCase().endsWith('.md')) {
       limit.count++;
       out.push(base ? `${base}/${entry.name}` : entry.name);
