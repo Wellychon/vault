@@ -73,6 +73,7 @@
 - **Markdown-Aware Chunking & Incremental Pipeline** — Automatically splits notes by heading hierarchy (`# .. ####`) with semantic overlap, hashes content with SHA-256, and re-embeds **only modified files** live via `fs.watch`.
 - **100% Offline Neural Embeddings (`ONNX 384d`)** — Powered locally by `@huggingface/transformers` (`Xenova/multilingual-e5-small`, quantized `q8`, native Apple Silicon ARM64) with pluggable Ollama support and graceful lexical fallback.
 - **Hybrid Retrieval & One-Click RAG Context Packer (`⌘K`)** — Search by concept (not just exact keywords) across chunks with live token-savings telemetry, and click **Copiar contexto RAG** (`POST /api/vector/context`) to copy the Top-K cited Markdown snippets ready for any AI assistant.
+- **Local MCP Server (`mcp-server.js`)** — Standard stdio JSON-RPC 2.0 Model Context Protocol server backed directly by the persistent SQLite + ONNX 384d vector store, allowing AI assistants (Antigravity, Claude Desktop, Claude Code, Cursor) to query only the Top-K relevant chunks and cut context token usage by 90–99%.
 - **Floorless Cosmic 3D Semantic Map (`⌘G`)** — True Classical MDS 3D projection of the 384d neural vectors, automatic `k-means++` cluster topics, 4 spatial layouts (`3D`, `Sphere`, `Radial`, `Flat`), camera presets (`Top / Front / Side`), Semantic Inspector card, and anticipation-spring 3D choreography powered by `dynamics.js`.
 
 ---
@@ -124,6 +125,27 @@ npm run build
 npm run sync-app
 ```
 
+### Local MCP Server (Low-Token AI Integration)
+Connect **Antigravity** (`~/.gemini/config/mcp_config.json`), **Claude Desktop**, **Claude Code**, or **Cursor** directly to your local SQLite + ONNX 384d vector database so AI assistants search chunks instead of reading full `.md` files:
+
+```json
+{
+  "mcpServers": {
+    "vault-vectordb": {
+      "command": "node",
+      "args": ["/path/to/vault/mcp-server.js"]
+    }
+  }
+}
+```
+
+Exposed tools:
+- `search_vault` — Hybrid semantic + lexical Top-K chunk search with strict `maxTokens` budget (supports a single vault or `vault: "all"`).
+- `get_rag_context` — Citation-ready Markdown RAG bundle capped to `maxTokens`.
+- `find_related_notes` — Top semantically closest notes using the 384d neural document vectors.
+- `read_note` — Surgical single-note reader (with character cap) only when full note detail is needed.
+- `list_vaults` & `vector_status` — Discover registered local vaults and inspect/reindex SQLite vector health.
+
 ---
 
 ## Architecture & Project Structure
@@ -136,6 +158,7 @@ vault/
 ├── preload.js            # Secure contextBridge IPC API
 ├── server.js             # Local Node HTTP/SSE server, live fs.watch & REST/Vector API
 ├── vectordb.js           # Persistent SQLite vector DB (sql.js), Markdown chunker & ONNX 384d pipeline
+├── mcp-server.js         # Local stdio JSON-RPC 2.0 MCP server for low-token AI RAG queries
 ├── semantic.js           # Classical MDS 3D projection, hybrid semantic kernel & k-means++ clustering
 ├── public/
 │   ├── index.html        # App shell (zero external CDNs)
@@ -178,5 +201,6 @@ vault/
 - [x] Self-hosted **Literata** reading typography
 - [x] Real-time filesystem auto-sync (`fs.watch` + SSE) & one-click code block copy
 - [x] Local persistent SQLite vector database (`ONNX 384d`), Markdown chunking, hybrid RAG search & 3D semantic map
+- [x] Local MCP server (`mcp-server.js`) for automatic low-token AI vector search across vaults
 - [x] Automatic `k-means++` clustering & floating Semantic Inspector with `%` proximity
 - [ ] In-app AI Q&A side panel powered directly by the local RAG context pipeline

@@ -8,6 +8,7 @@
   "scripts": {
     "start": "node server.js",
     "app": "electron .",
+    "mcp": "node mcp-server.js",
     "vendor": "node scripts/vendor.js",
     "sync-app": "node scripts/sync-app.js",
     "build": "electron-packager . Vault --platform=darwin --arch=arm64 --out=dist --overwrite --icon=build/icon.icns --ignore='^/dist' --ignore='^/build/icon.svg'"

@@ -5,7 +5,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const root = path.resolve(__dirname, '..');
-const files = ['main.js', 'preload.js', 'server.js', 'semantic.js', 'vectordb.js', 'package.json'];
+const files = ['main.js', 'preload.js', 'server.js', 'semantic.js', 'vectordb.js', 'mcp-server.js', 'package.json'];
 const dirs = ['public', 'vault'];
 
 // Pacotes pesados não usados no runtime Node arm64 (text-only ONNX + SQLite WASM)
