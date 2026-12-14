@@ -68,9 +68,12 @@
 - **Context-Aware Right-Click Menus** — Different actions for notes, folders, tabs, `#tags` (including **Toggle Tag Colors**), editor blocks, graph canvas, and empty space.
 - **Default `.md` Handler on macOS** — Bundled with `Info.plist` document types, custom minimalist house app icon (`build/icon.icns`), and automated ad-hoc code signing (`npm run sync-app`).
 
-### Knowledge Graph (Vector-Ready)
-- **Interactive HiDPI Force Graph (`⌘G`)** — Drag nodes, pan, zoom, filter by title or `#tag`, toggle `Links`, `Tags`, and `Orphans`, and click any node to open its note.
-- **Prepared for Semantic Embeddings** — The `/api/graph` schema and Canvas renderer already support typed `semantic` weighted edges (`layers.semantic`), ready to plug into a local vector database.
+### Local Vector Database & 3D Semantic Space
+- **Persistent SQLite Vector Store (`vectordb.js`)** — Each vault gets its own real `.sqlite` database (`documents`, `chunks`, packed `Float32Array` 384-dim BLOBs) in `~/.vault-index/`, keeping your Markdown folder clean.
+- **Markdown-Aware Chunking & Incremental Pipeline** — Automatically splits notes by heading hierarchy (`# .. ####`) with semantic overlap, hashes content with SHA-256, and re-embeds **only modified files** live via `fs.watch`.
+- **100% Offline Neural Embeddings (`ONNX 384d`)** — Powered locally by `@huggingface/transformers` (`Xenova/multilingual-e5-small`, quantized `q8`, native Apple Silicon ARM64) with pluggable Ollama support and graceful lexical fallback.
+- **Hybrid Retrieval & One-Click RAG Context Packer (`⌘K`)** — Search by concept (not just exact keywords) across chunks with live token-savings telemetry, and click **Copiar contexto RAG** (`POST /api/vector/context`) to copy the Top-K cited Markdown snippets ready for any AI assistant.
+- **Floorless Cosmic 3D Semantic Map (`⌘G`)** — True Classical MDS 3D projection of the 384d neural vectors, automatic `k-means++` cluster topics, 4 spatial layouts (`3D`, `Sphere`, `Radial`, `Flat`), camera presets (`Top / Front / Side`), Semantic Inspector card, and anticipation-spring 3D choreography powered by `dynamics.js`.
 
 ---
 
@@ -131,15 +134,17 @@ No webpack, Vite, or TypeScript build step — edits to `public/` reload directl
 vault/
 ├── main.js               # Electron main process, native menus, window pool & tab detaching
 ├── preload.js            # Secure contextBridge IPC API
-├── server.js             # Zero-dependency Node HTTP server & Markdown/Graph REST API
+├── server.js             # Local Node HTTP/SSE server, live fs.watch & REST/Vector API
+├── vectordb.js           # Persistent SQLite vector DB (sql.js), Markdown chunker & ONNX 384d pipeline
+├── semantic.js           # Classical MDS 3D projection, hybrid semantic kernel & k-means++ clustering
 ├── public/
 │   ├── index.html        # App shell (zero external CDNs)
 │   ├── style.css         # Neutral graphite tokens, typography & spring/hover styles
-│   ├── app.js            # Tabs, vaults, sidebar hysteresis, Home grid, tooltips & context menus
-│   ├── editor.js         # Notion-like live Markdown editor, slash menu & Dock-zoom outline
-│   ├── graph.js          # HiDPI Canvas force-directed graph renderer
+│   ├── app.js            # Tabs, vaults, sidebar hysteresis, Home grid, ⌘K RAG palette & live SSE sync
+│   ├── editor.js         # Notion-like live Markdown editor, code copy button, slash menu & Dock-zoom outline
+│   ├── graph.js          # Floorless 3D semantic space (4 layouts, camera presets & dynamics.js choreography)
 │   ├── fonts/            # Self-hosted WOFF2 fonts (Literata, Instrument Serif, JetBrains Mono)
-│   └── vendor/           # Vendored offline libs (Motion, AutoAnimate, Lucide, Floating UI, Notyf)
+│   └── vendor/           # Vendored offline libs (Motion, dynamics.js, AutoAnimate, Lucide, Floating UI, Notyf)
 ├── scripts/
 │   ├── vendor.js         # Copies distribution builds & WOFF2 fonts from node_modules
 │   └── sync-app.js       # Syncs code, patches Info.plist (.md), ad-hoc signs & registers Vault.app
@@ -171,5 +176,7 @@ vault/
 - [x] Interactive HiDPI Canvas Knowledge Graph
 - [x] Monochrome tags by default with opt-in tag color palette
 - [x] Self-hosted **Literata** reading typography
-- [ ] Local vector database layer for semantic graph edges & similarity search
-- [ ] Backlink preview cards & graph clustering by semantic proximity
+- [x] Real-time filesystem auto-sync (`fs.watch` + SSE) & one-click code block copy
+- [x] Local persistent SQLite vector database (`ONNX 384d`), Markdown chunking, hybrid RAG search & 3D semantic map
+- [x] Automatic `k-means++` clustering & floating Semantic Inspector with `%` proximity
+- [ ] In-app AI Q&A side panel powered directly by the local RAG context pipeline

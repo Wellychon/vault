@@ -1144,6 +1144,8 @@ async function showGraphView() {
       renderIcons,
       notify,
       prefersReducedMotion,
+      getVectorStatus: () => state.vectorStatus,
+      onReindexVector: () => api('/api/vector/reindex', { method: 'POST' }),
       onRefreshGraph: (fresh = false) => api(fresh ? '/api/graph?fresh=1' : '/api/graph'),
       onSearchGraph: (q) => api('/api/graph/search?q=' + encodeURIComponent(q)),
       onOpenNote: (notePath) => openNoteInTab(notePath),
@@ -1481,6 +1483,12 @@ function initLiveSync() {
         let payload = {};
         try { payload = JSON.parse(ev.data || '{}'); } catch {}
         syncVaultLive(payload);
+      });
+      es.addEventListener('vector-status', (ev) => {
+        try {
+          state.vectorStatus = JSON.parse(ev.data || '{}');
+          window.dispatchEvent(new CustomEvent('vault:vector-status', { detail: state.vectorStatus }));
+        } catch {}
       });
       es.onerror = () => {
         if (es.readyState === EventSource.CLOSED) {
@@ -1915,8 +1923,9 @@ async function pickAndImportVault() {
   }
 }
 
-/* ───────── Busca / nova nota (⌘K / ⌘N) ───────── */
-let palette = { items: [], sel: 0 };
+/* ───────── Busca híbrida / banco vetorial / nova nota (⌘K / ⌘N) ───────── */
+let palette = { items: [], sel: 0, vecChunks: [], vecMetrics: null, vecQuery: '' };
+let paletteVecTimer = null;
 
 function scoreNote(note, q) {
   const t = note.title.toLowerCase();
@@ -1943,14 +1952,38 @@ function openPalette(initial = '') {
   input.focus();
 }
 async function closePalette() {
+  clearTimeout(paletteVecTimer);
   if (closingPalette || $('#palette').hidden) return;
   closingPalette = true;
   await animateOverlayClose($('#palette'), $('#palette .palette-box'));
   closingPalette = false;
 }
 
+async function copyRagContextFromPalette(query) {
+  const q = String(query || '').trim();
+  if (!q) return;
+  try {
+    const res = await api('/api/vector/context', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: q, topK: 5, maxTokens: 2200 }),
+    });
+    if (!res.context) {
+      notify('Nenhum trecho relevante encontrado no banco vetorial');
+      return;
+    }
+    await navigator.clipboard?.writeText(res.context);
+    const m = res.metrics || {};
+    notify(`Contexto RAG copiado · ${m.retrievedTokens || 0} tokens (${m.savedPct || 0}% economia)`);
+    closePalette();
+  } catch (e) {
+    notify(e.message || 'Erro ao gerar contexto RAG');
+  }
+}
+
 function runSearch() {
-  const q = $('#paletteInput').value.trim().toLowerCase();
+  const raw = $('#paletteInput').value.trim();
+  const q = raw.toLowerCase();
   let items;
   if (!q) {
     items = [...state.notes].sort((a, b) => b.mtime - a.mtime).slice(0, 8).map((n) => ({ note: n }));
@@ -1959,22 +1992,74 @@ function runSearch() {
       .map((n) => ({ note: n, score: scoreNote(n, q) }))
       .filter((x) => x.score > 0)
       .sort((a, b) => b.score - a.score)
-      .slice(0, 12)
+      .slice(0, 8)
       .map((x) => ({ ...x, snip: snippet(x.note.body, q) }));
     if (!state.notes.some((n) => n.title.toLowerCase() === q)) {
-      items.push({ create: $('#paletteInput').value.trim() });
+      items.push({ create: raw });
     }
   }
-  palette = { items, sel: 0 };
+  palette = { items, sel: 0, vecChunks: [], vecMetrics: null, vecQuery: raw };
   drawPalette();
+
+  clearTimeout(paletteVecTimer);
+  if (q.length >= 3) {
+    paletteVecTimer = setTimeout(async () => {
+      try {
+        const res = await api('/api/vector/search?topK=4&q=' + encodeURIComponent(raw));
+        if ($('#palette').hidden || $('#paletteInput').value.trim().toLowerCase() !== q) return;
+        const seen = new Set(palette.items.filter((x) => x.note).map((x) => x.note.path));
+        const chunks = res.chunks || [];
+        palette.vecChunks = chunks;
+        palette.vecMetrics = res.metrics || null;
+        // Adiciona trechos semânticos (mesmo de notas que não tinham a palavra exata) como itens selecionáveis
+        const baseItems = palette.items.filter((x) => !x.semanticChunk);
+        const createIdx = baseItems.findIndex((x) => x.create);
+        const semItems = chunks.map((ch) => ({
+          semanticChunk: ch,
+          note: state.notes.find((n) => n.path === ch.docPath) || { path: ch.docPath, title: ch.title },
+          alreadyListed: seen.has(ch.docPath),
+        }));
+        if (createIdx >= 0) {
+          baseItems.splice(createIdx, 0, ...semItems);
+        } else {
+          baseItems.push(...semItems);
+        }
+        palette.items = baseItems;
+        drawPalette();
+      } catch {}
+    }, 140);
+  }
 }
 
 function drawPalette() {
-  $('#paletteList').innerHTML = palette.items.map((it, i) => {
+  let renderedSemanticHeader = false;
+  const html = palette.items.map((it, i) => {
     const cls = i === palette.sel ? 'sel' : '';
     if (it.create) return `<li class="${cls}" data-i="${i}"><div class="t">Criar “${esc(it.create)}”</div></li>`;
+    if (it.semanticChunk) {
+      const ch = it.semanticChunk;
+      const pct = Math.round((ch.score || 0) * 100);
+      let headHtml = '';
+      if (!renderedSemanticHeader) {
+        renderedSemanticHeader = true;
+        const m = palette.vecMetrics;
+        const tokInfo = m && m.vaultTotalTokens > 0
+          ? `${m.retrievedTokens} / ${m.vaultTotalTokens} tok · ${m.savedPct}% economia`
+          : 'Banco Vetorial';
+        headHtml = `<li class="palette-vec-head" role="presentation">
+          <span class="pvh-left">Semântica · ${esc(tokInfo)}</span>
+          <button class="palette-rag-btn" type="button" data-copy-rag="${esc(palette.vecQuery)}">Copiar contexto RAG</button>
+        </li>`;
+      }
+      const titleLine = ch.heading ? `${esc(ch.title)} · <span class="pv-sec">${esc(ch.heading)}</span>` : esc(ch.title);
+      return `${headHtml}<li class="${cls} is-semantic" data-i="${i}">
+        <div class="t pv-row"><span>${titleLine}</span><span class="palette-score">${pct}%</span></div>
+        <div class="s">${esc(ch.snippet)}</div>
+      </li>`;
+    }
     return `<li class="${cls}" data-i="${i}"><div class="t">${esc(it.note.title)}</div>${it.snip ? `<div class="s">${it.snip}</div>` : `<div class="s">${esc(it.note.path)}</div>`}</li>`;
-  }).join('') || '<li class="none">Nada por aqui</li>';
+  }).join('');
+  $('#paletteList').innerHTML = html || '<li class="none">Nada por aqui</li>';
 }
 
 async function pick(it) {
@@ -2364,6 +2449,12 @@ $('#vaultList').addEventListener('click', async (e) => {
 
 $('#paletteInput').addEventListener('input', runSearch);
 $('#paletteList').addEventListener('click', (e) => {
+  const ragBtn = e.target.closest('[data-copy-rag]');
+  if (ragBtn) {
+    e.stopPropagation();
+    copyRagContextFromPalette(ragBtn.dataset.copyRag);
+    return;
+  }
   const li = e.target.closest('li[data-i]');
   if (li) pick(palette.items[+li.dataset.i]);
 });

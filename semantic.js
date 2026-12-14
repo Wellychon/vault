@@ -400,8 +400,30 @@ function clusterSemanticSpace(coords, docVectors, notes, stemSurface) {
   return { assignments, clusters };
 }
 
-function buildSemanticGraph(notes, vaultName, vaultPath) {
+function dotFloat32(a, b) {
+  const len = Math.min(a.length, b.length);
+  let sum = 0;
+  for (let i = 0; i < len; i++) sum += a[i] * b[i];
+  return sum;
+}
+
+function calibrateNeuralCosine(rawCos, baseline = 0.80) {
+  const floor = Math.min(0.84, Math.max(0.70, baseline));
+  const ceil = Math.max(floor + 0.12, 0.945);
+  return Math.max(0, Math.min(1, (rawCos - floor) / (ceil - floor)));
+}
+
+function buildSemanticGraph(notes, vaultName, vaultPath, neuralBundle = null) {
   const n = notes.length;
+  const neuralMap = neuralBundle?.vectors instanceof Map && neuralBundle.vectors.size > 0
+    ? neuralBundle.vectors
+    : null;
+  const neuralBaseline = Number.isFinite(neuralBundle?.baseline) ? neuralBundle.baseline : 0.80;
+  let neuralMatchesCount = 0;
+  if (neuralMap) {
+    for (const note of notes) if (neuralMap.has(note.path)) neuralMatchesCount++;
+  }
+  const hasNeural = Boolean(neuralMap && neuralMatchesCount >= Math.min(2, n));
   const byKey = new Map();
   for (const note of notes) {
     byKey.set(note.path.replace(/\.md$/i, '').toLowerCase(), note);
@@ -516,7 +538,11 @@ function buildSemanticGraph(notes, vaultName, vaultPath) {
         if (feat.startsWith('w:')) wordHits.push([feat.slice(2), prod]);
       }
 
-      const cos = Math.min(1, Math.max(0, dot));
+      const lexCos = Math.min(1, Math.max(0, dot));
+      const nvA = hasNeural ? neuralMap.get(notes[i].path) : null;
+      const nvB = hasNeural ? neuralMap.get(notes[j].path) : null;
+      const neuralCos = (nvA && nvB) ? calibrateNeuralCosine(dotFloat32(nvA, nvB), neuralBaseline) : 0;
+      const cos = (nvA && nvB) ? Math.min(1, neuralCos * 0.74 + lexCos * 0.26) : lexCos;
       cosineMatrix[i][j] = cos;
       cosineMatrix[j][i] = cos;
 
@@ -704,9 +730,13 @@ function buildSemanticGraph(notes, vaultName, vaultPath) {
       edges,
       clusters,
       meta: {
-        dimensions: 3,
+        dimensions: hasNeural ? (neuralBundle.dimensions || 384) : 3,
         vocabSize: df.size,
-        method: 'TF-IDF + 4-gram + Classical MDS (3D)',
+        vectorEngine: hasNeural ? (neuralBundle.engine || 'onnx-local') : 'tfidf-local',
+        vectorModel: hasNeural ? (neuralBundle.model || 'Xenova/multilingual-e5-small') : null,
+        method: hasNeural
+          ? `ONNX ${neuralBundle.dimensions || 384}d (SQLite) + Classical MDS (3D)`
+          : 'TF-IDF + 4-gram + Classical MDS (3D)',
       },
       layers: {
         wikilink: true,

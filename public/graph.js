@@ -124,6 +124,10 @@
               <button class="gp-cam-btn" data-g-cam="side" type="button">Lado</button>
             </div>
             <div class="gp-stats" id="graphCounter"></div>
+            <button class="gp-vec-bar" id="graphVecBar" data-g-reindex data-tooltip="Clique para reindexar o banco vetorial SQLite" type="button">
+              <span class="gp-vec-dot"></span>
+              <span class="gp-vec-text" id="graphVecText">SQLite Vetorial</span>
+            </button>
           </div>
         </aside>
 
@@ -140,6 +144,8 @@
     const filterInput = container.querySelector('.graph-filter-input');
     const clearQBtn = container.querySelector('[data-g-clear-q]');
     const counterEl = container.querySelector('#graphCounter');
+    const vecBarEl = container.querySelector('#graphVecBar');
+    const vecTextEl = container.querySelector('#graphVecText');
     const inspectorEl = container.querySelector('#graphInspector');
     const spinBtn = container.querySelector('[data-g-spin]');
     const physicsBtn = container.querySelector('[data-g-physics]');
@@ -149,6 +155,50 @@
     const onThemeChange = () => { palette = readPalette(); draw(); };
     lightMedia.addEventListener('change', onThemeChange);
     window.addEventListener('vault:tag-colors-change', onThemeChange);
+
+    let lastVecState = '';
+    function renderVectorStatus(st) {
+      if (!vecTextEl || !vecBarEl) return;
+      if (!st || !st.state || st.state === 'idle') {
+        vecBarEl.dataset.state = 'idle';
+        vecTextEl.textContent = 'SQLite · preparando…';
+        return;
+      }
+      vecBarEl.dataset.state = st.state;
+      if (st.state === 'loading-model') {
+        vecTextEl.textContent = 'Carregando modelo ONNX…';
+      } else if (st.state === 'indexing') {
+        const p = st.progress || { done: 0, total: 0 };
+        vecTextEl.textContent = `Indexando vetores ${p.done}/${p.total}…`;
+      } else if (st.state === 'ready') {
+        const kb = st.dbSizeBytes ? ` · ${Math.max(1, Math.round(st.dbSizeBytes / 1024))} KB` : '';
+        vecTextEl.textContent = `SQLite ${st.dimensions || 384}d · ${st.chunks || 0} chunks${kb}`;
+      } else {
+        vecTextEl.textContent = 'Vetorial lexical (fallback)';
+      }
+    }
+
+    const onVectorStatus = async (ev) => {
+      const st = ev.detail || {};
+      const prev = lastVecState;
+      lastVecState = st.state || '';
+      renderVectorStatus(st);
+      // Assim que a indexação ONNX termina pela 1ª vez, atualiza suavemente as coordenadas 3D reais
+      if (st.state === 'ready' && prev && prev !== 'ready' && hooks.onRefreshGraph && !destroyed) {
+        const fresh = await hooks.onRefreshGraph(true).catch(() => null);
+        if (fresh && !destroyed) {
+          loadGraphData(fresh);
+          rebuildVisibleGraph();
+          computeLayoutTargets(opts.layout);
+          startDynamicsMorph('morph', { fromCore: false });
+        }
+      }
+    };
+    window.addEventListener('vault:vector-status', onVectorStatus);
+    renderVectorStatus(hooks.getVectorStatus?.() || null);
+    fetch('/api/vector/status').then((r) => r.json()).then((st) => {
+      if (!destroyed) { lastVecState = st.state || ''; renderVectorStatus(st); }
+    }).catch(() => {});
 
     const opts = {
       layout: '3d', // '3d' | 'sphere' | 'radial' | 'flat'
@@ -1296,6 +1346,17 @@
       b.addEventListener('click', togglePanel);
     });
     container.querySelector('[data-g-generate]')?.addEventListener('click', generateDynamicMap);
+    vecBarEl?.addEventListener('click', async () => {
+      if (!hooks.onReindexVector || isGenerating) return;
+      renderVectorStatus({ state: 'indexing', progress: { done: 0, total: activeNodes.length } });
+      try {
+        const st = await hooks.onReindexVector();
+        renderVectorStatus(st);
+        await generateDynamicMap();
+      } catch {
+        hooks.notify?.('Erro ao reindexar banco vetorial');
+      }
+    });
     container.querySelector('[data-g-fit]')?.addEventListener('click', () => fitView(true));
     container.querySelector('[data-g-reset]')?.addEventListener('click', () => {
       syncCameraButtons('front');
@@ -1387,6 +1448,7 @@
         if (rafId) cancelAnimationFrame(rafId);
         ro.disconnect();
         window.removeEventListener('keydown', onGraphKeyDown);
+        window.removeEventListener('vault:vector-status', onVectorStatus);
         lightMedia.removeEventListener('change', onThemeChange);
         window.removeEventListener('vault:tag-colors-change', onThemeChange);
       },

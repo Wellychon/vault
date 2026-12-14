@@ -1,12 +1,76 @@
 #!/usr/bin/env node
-// Atualiza o código embutido, configura Info.plist (.md), assina e registra o Vault.app no macOS.
+// Atualiza o código embutido, dependências de produção do banco vetorial (arm64), Info.plist (.md), assina e registra o Vault.app no macOS.
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
 const root = path.resolve(__dirname, '..');
-const files = ['main.js', 'preload.js', 'server.js', 'semantic.js', 'package.json'];
+const files = ['main.js', 'preload.js', 'server.js', 'semantic.js', 'vectordb.js', 'package.json'];
 const dirs = ['public', 'vault'];
+
+// Pacotes pesados não usados no runtime Node arm64 (text-only ONNX + SQLite WASM)
+const SKIP_PROD_PKGS = new Set([
+  'onnxruntime-web',
+  '@types/node',
+  'undici-types',
+  'type-fest',
+]);
+
+function collectProdDeps() {
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const visited = new Set();
+  const walk = (name) => {
+    if (visited.has(name) || SKIP_PROD_PKGS.has(name)) return;
+    const p = path.join(root, 'node_modules', name, 'package.json');
+    if (!fs.existsSync(p)) return;
+    visited.add(name);
+    const d = JSON.parse(fs.readFileSync(p, 'utf8'));
+    for (const dep of Object.keys({ ...(d.dependencies || {}), ...(d.optionalDependencies || {}) })) {
+      walk(dep);
+    }
+  };
+  for (const dep of Object.keys(pkg.dependencies || {})) walk(dep);
+  return [...visited].sort();
+}
+
+function syncProdNodeModules(targetAppDir) {
+  const dstRoot = path.join(targetAppDir, 'node_modules');
+  fs.rmSync(dstRoot, { recursive: true, force: true });
+  fs.mkdirSync(dstRoot, { recursive: true });
+  const deps = collectProdDeps();
+
+  for (const dep of deps) {
+    const src = path.join(root, 'node_modules', dep);
+    const dst = path.join(dstRoot, dep);
+    if (!fs.existsSync(src)) continue;
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+
+    if (dep === 'sql.js') {
+      // Copia apenas sql-wasm.js + sql-wasm.wasm (~740 KB em vez de 32 MB)
+      fs.mkdirSync(path.join(dst, 'dist'), { recursive: true });
+      fs.copyFileSync(path.join(src, 'package.json'), path.join(dst, 'package.json'));
+      fs.copyFileSync(path.join(src, 'dist', 'sql-wasm.js'), path.join(dst, 'dist', 'sql-wasm.js'));
+      fs.copyFileSync(path.join(src, 'dist', 'sql-wasm.wasm'), path.join(dst, 'dist', 'sql-wasm.wasm'));
+      continue;
+    }
+
+    if (dep === 'onnxruntime-node') {
+      // Copia código JS + apenas o binário nativo darwin/arm64 (economiza ~200 MB)
+      fs.cpSync(src, dst, {
+        recursive: true,
+        filter: (p) => {
+          const rel = path.relative(src, p).split(path.sep).join('/');
+          if (rel.startsWith('bin/napi-v6/') && !rel.startsWith('bin/napi-v6/darwin')) return false;
+          if (rel.startsWith('bin/napi-v6/darwin/') && !rel.startsWith('bin/napi-v6/darwin/arm64')) return false;
+          return true;
+        },
+      });
+      continue;
+    }
+
+    fs.cpSync(src, dst, { recursive: true });
+  }
+}
 
 const PLIST_PATCH_PY = `
 import plistlib, sys
@@ -57,6 +121,8 @@ function syncInto(appBundle) {
     fs.rmSync(dest, { recursive: true, force: true });
     fs.cpSync(path.join(root, d), dest, { recursive: true });
   }
+  syncProdNodeModules(target);
+
   const icnsSrc = path.join(root, 'build', 'icon.icns');
   const icnsDst = path.join(appBundle, 'Contents', 'Resources', 'Vault.icns');
   if (fs.existsSync(icnsSrc)) {

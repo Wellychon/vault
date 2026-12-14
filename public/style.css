@@ -1256,6 +1256,43 @@ html.tag-colors .tag-chip[data-tag-tone="7"], html.tag-colors .doc .tag[data-tag
   padding: 0 4px;
   text-align: center;
 }
+.gp-vec-bar {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-chrome);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10.5px;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.gp-vec-bar:hover { background: var(--hover); color: var(--ink); border-color: var(--line-strong); }
+.gp-vec-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: none;
+}
+.gp-vec-bar[data-state="ready"] .gp-vec-dot { background: var(--ink); }
+.gp-vec-bar[data-state="indexing"] .gp-vec-dot,
+.gp-vec-bar[data-state="loading-model"] .gp-vec-dot {
+  background: var(--ink-2);
+  animation: vecPulse 1.1s ease-in-out infinite;
+}
+.gp-vec-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@keyframes vecPulse {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
+}
 
 @keyframes wandPulse {
   0% { transform: rotate(0deg) scale(1); }
@@ -2250,6 +2287,51 @@ html.tag-colors .tag-chip[data-tag-tone="7"], html.tag-colors .doc .tag[data-tag
 .palette-box .s { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .palette-box mark { background: var(--mark); color: var(--ink); border-radius: 4px; padding: 0 3px; }
 .palette-box .none { color: var(--muted); font-size: 13px; cursor: default; transform: none; }
+.palette-box li.palette-vec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 10px 6px;
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+  cursor: default;
+  transform: none !important;
+}
+.palette-box li.palette-vec-head:hover { background: transparent; }
+.pvh-left {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.palette-rag-btn {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.palette-rag-btn:hover { background: var(--active); color: var(--ink); }
+.palette-box .pv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.palette-box .pv-sec { color: var(--muted); font-weight: 400; }
+.palette-score {
+  flex: none;
+  font: 500 11px/1 var(--font-mono);
+  color: var(--ink-2);
+  background: var(--bg-elevated);
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+}
 
 /* ───────── Modal Gerenciar Cofres ───────── */
 .modal-backdrop {

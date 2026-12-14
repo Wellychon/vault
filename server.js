@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 const { buildSemanticGraph } = require('./semantic');
+const { createVectorStore } = require('./vectordb');
 
 let VAULT = '';
 let CONFIG_FILE = path.join(os.homedir(), '.vault-app-config.json');
@@ -69,6 +70,7 @@ function startVaultWatcher() {
         const paths = [...pendingChanges];
         pendingChanges.clear();
         broadcastVaultEvent('vault-change', { vault: VAULT, reason: 'fs', paths, ts: Date.now() });
+        scheduleVectorSync({ delay: 320 });
       }, 160);
     });
     vaultWatcher.on('error', () => {
@@ -272,10 +274,30 @@ function listVaultsPayload() {
 }
 
 let semanticCache = { key: '', index: null };
+let vectorSyncTimer = null;
+
+const vectorStore = createVectorStore({
+  onStatusChange: (st) => {
+    // Quando a indexação vetorial termina, invalida cache do grafo para refletir os novos embeddings 384d
+    if (st.state === 'ready') semanticCache = { key: '', index: null };
+    broadcastVaultEvent('vector-status', st);
+  },
+});
+
+function scheduleVectorSync({ force = false, delay = 220 } = {}) {
+  clearTimeout(vectorSyncTimer);
+  vectorSyncTimer = setTimeout(() => {
+    if (!VAULT || !fs.existsSync(VAULT)) return;
+    const notes = walk(VAULT).map(indexNote);
+    vectorStore.syncVault(VAULT, notes, { force }).catch(() => {});
+  }, delay);
+}
 
 function getSemanticIndex(force = false) {
   const files = walk(VAULT);
-  const sig = `${VAULT}\0` + files.map((rel) => {
+  const neuralBundle = vectorStore.getDocumentVectors();
+  const vecSig = neuralBundle.ready ? `v:${neuralBundle.vectors.size}:${vectorStore.getStatus().lastIndexedAt}` : 'v:0';
+  const sig = `${VAULT}\0${vecSig}\0` + files.map((rel) => {
     try {
       const st = fs.statSync(path.join(VAULT, rel));
       return `${rel}:${Math.round(st.mtimeMs)}:${st.size}`;
@@ -288,7 +310,7 @@ function getSemanticIndex(force = false) {
     return semanticCache.index;
   }
   const notes = files.map(indexNote);
-  const index = buildSemanticGraph(notes, path.basename(VAULT), VAULT);
+  const index = buildSemanticGraph(notes, path.basename(VAULT), VAULT, neuralBundle);
   semanticCache = { key: sig, index };
   return index;
 }
@@ -336,6 +358,7 @@ function switchVault(targetPath, { create = false } = {}) {
   VAULT = abs;
   registerVault(abs);
   startVaultWatcher();
+  scheduleVectorSync({ delay: 80 });
   broadcastVaultEvent('vault-change', { vault: VAULT, reason: 'vault-switch', paths: [], ts: Date.now() });
   if (typeof ON_VAULT_CHANGE === 'function') ON_VAULT_CHANGE(VAULT);
   return listVaultsPayload();
@@ -354,6 +377,7 @@ function removeVault(targetPath) {
     VAULT = next.path;
     cfg.vault = VAULT;
     startVaultWatcher();
+    scheduleVectorSync({ delay: 80 });
     broadcastVaultEvent('vault-change', { vault: VAULT, reason: 'vault-switch', paths: [], ts: Date.now() });
     if (typeof ON_VAULT_CHANGE === 'function') ON_VAULT_CHANGE(VAULT);
   }
@@ -507,9 +531,38 @@ async function api(req, res, url) {
       'X-Accel-Buffering': 'no',
     });
     res.write(`event: connected\ndata: ${JSON.stringify({ vault: VAULT, ts: Date.now() })}\n\n`);
+    res.write(`event: vector-status\ndata: ${JSON.stringify(vectorStore.getStatus())}\n\n`);
     sseClients.add(res);
     req.on('close', () => { sseClients.delete(res); });
     return;
+  }
+
+  if (url.pathname === '/api/vector/status' && req.method === 'GET') {
+    return send(res, 200, vectorStore.getStatus());
+  }
+
+  if (url.pathname === '/api/vector/reindex' && req.method === 'POST') {
+    const notes = walk(VAULT).map(indexNote);
+    const st = await vectorStore.syncVault(VAULT, notes, { force: true });
+    semanticCache = { key: '', index: null };
+    return send(res, 200, st);
+  }
+
+  if (url.pathname === '/api/vector/search' && req.method === 'GET') {
+    const q = url.searchParams.get('q') || '';
+    const topK = Math.min(20, Math.max(1, Number(url.searchParams.get('topK')) || 6));
+    const maxTokens = Math.min(16000, Math.max(200, Number(url.searchParams.get('maxTokens')) || 2400));
+    const result = await vectorStore.searchChunks(q, { topK, maxTokens });
+    return send(res, 200, result);
+  }
+
+  if (url.pathname === '/api/vector/context' && req.method === 'POST') {
+    const { query = '', topK = 5, maxTokens = 2200 } = await readJson(req);
+    const result = await vectorStore.buildRagContext(query, {
+      topK: Math.min(15, Math.max(1, Number(topK) || 5)),
+      maxTokens: Math.min(12000, Math.max(300, Number(maxTokens) || 2200)),
+    });
+    return send(res, 200, result);
   }
 
   if (url.pathname === '/api/graph' && req.method === 'GET') {
@@ -519,8 +572,11 @@ async function api(req, res, url) {
 
   if (url.pathname === '/api/graph/search' && req.method === 'GET') {
     const q = url.searchParams.get('q') || '';
-    const results = getSemanticIndex().search(q);
-    return send(res, 200, { query: q, results });
+    const neuralHits = vectorStore.getStatus().chunks > 0
+      ? await vectorStore.searchDocuments(q).catch(() => [])
+      : [];
+    const results = neuralHits.length ? neuralHits : getSemanticIndex().search(q);
+    return send(res, 200, { query: q, engine: neuralHits.length ? vectorStore.getStatus().engine : 'tfidf-local', results });
   }
 
   if (url.pathname === '/api/recents' && req.method === 'GET') {
@@ -607,6 +663,7 @@ function start(vaultDir, port = 0, options = {}) {
   fs.mkdirSync(VAULT, { recursive: true });
   registerVault(VAULT);
   startVaultWatcher();
+  scheduleVectorSync({ delay: 120 });
   const heartbeat = setInterval(() => {
     for (const client of [...sseClients]) {
       try { client.write(': ping\n\n'); } catch { sseClients.delete(client); }
@@ -617,7 +674,9 @@ function start(vaultDir, port = 0, options = {}) {
     const server = createServer();
     server.on('close', () => {
       clearInterval(heartbeat);
+      clearTimeout(vectorSyncTimer);
       stopVaultWatcher();
+      vectorStore.close();
       for (const client of [...sseClients]) {
         try { client.end(); } catch {}
       }
