@@ -431,9 +431,9 @@ function createVectorWorkerProxy({ onStatusChange } = {}) {
 
   return {
     syncVault: (vaultPath, notes, opts = {}) => callWorker('syncVault', { vaultPath, notes, opts }),
-    searchChunks: (query, opts = {}) => callWorker('searchChunks', { query, opts }),
-    searchDocuments: (query) => callWorker('searchDocuments', { query }),
-    buildRagContext: (query, opts = {}) => callWorker('buildRagContext', { query, opts }),
+    searchChunks: (query, opts = {}) => callWorker('searchChunks', { vaultPath: VAULT, query, opts }),
+    searchDocuments: (query) => callWorker('searchDocuments', { vaultPath: VAULT, query }),
+    buildRagContext: (query, opts = {}) => callWorker('buildRagContext', { vaultPath: VAULT, query, opts }),
     getStatus: () => (fallbackStore ? fallbackStore.getStatus() : { ...lastStatus, progress: { ...lastStatus.progress } }),
     getDocumentVectors: () => (fallbackStore ? fallbackStore.getDocumentVectors() : docVectorsBundle),
     close: () => {

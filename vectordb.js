@@ -13,8 +13,25 @@ const INDEX_DIR = process.env.VAULT_INDEX_DIR || path.join(os.homedir(), '.vault
 
 let sqlPromise = null;
 let embedderPromise = null;
+let activeExtractor = null;
+let idleUnloadTimer = null;
 let embedQueue = Promise.resolve();
-let embedderMeta = { ready: false, engine: 'initializing', model: DEFAULT_MODEL, dimensions: DEFAULT_DIMS, error: null };
+let embedderMeta = { ready: false, engine: 'onnx-local', model: DEFAULT_MODEL, dimensions: DEFAULT_DIMS, error: null };
+const EMBED_IDLE_MS = Math.max(15000, Number(process.env.VAULT_EMBED_IDLE_MS) || 90000);
+
+function scheduleEmbedderUnload() {
+  clearTimeout(idleUnloadTimer);
+  idleUnloadTimer = setTimeout(async () => {
+    const ext = activeExtractor;
+    activeExtractor = null;
+    embedderPromise = null;
+    embedderMeta.ready = false;
+    if (ext && typeof ext.dispose === 'function') {
+      try { await ext.dispose(); } catch {}
+    }
+  }, EMBED_IDLE_MS);
+  if (idleUnloadTimer.unref) idleUnloadTimer.unref();
+}
 
 function sha256(str) {
   return crypto.createHash('sha256').update(String(str || ''), 'utf8').digest('hex');
@@ -235,6 +252,7 @@ async function loadEmbedder(onStatus) {
           extractor = await pipeline('feature-extraction', DEFAULT_MODEL, pipeOpts);
         }
 
+        activeExtractor = extractor;
         embedderMeta = {
           ready: true,
           engine: 'onnx-local',
@@ -242,9 +260,11 @@ async function loadEmbedder(onStatus) {
           dimensions: DEFAULT_DIMS,
           error: null,
         };
+        scheduleEmbedderUnload();
 
         return (texts) => {
           const run = async () => {
+            clearTimeout(idleUnloadTimer);
             const out = [];
             const batchSize = 12;
             for (let i = 0; i < texts.length; i += batchSize) {
@@ -259,6 +279,7 @@ async function loadEmbedder(onStatus) {
                 out.push(l2Normalize(slice));
               }
             }
+            scheduleEmbedderUnload();
             return out;
           };
           // Serializa inferência na sessão ONNX (onnxruntime-node não é seguro para .run() paralelo)
@@ -288,6 +309,7 @@ function createVectorStore({ onStatusChange } = {}) {
   let db = null;
   let currentVault = '';
   let currentDbPath = '';
+  let lastDbMtime = 0;
   let syncChain = Promise.resolve();
   let status = {
     state: 'idle', // 'idle' | 'loading-model' | 'indexing' | 'ready' | 'fallback'
@@ -382,7 +404,9 @@ function createVectorStore({ onStatusChange } = {}) {
     fs.writeFileSync(tmp, Buffer.from(data));
     fs.renameSync(tmp, currentDbPath);
     try {
-      status.dbSizeBytes = fs.statSync(currentDbPath).size;
+      const st = fs.statSync(currentDbPath);
+      status.dbSizeBytes = st.size;
+      lastDbMtime = st.mtimeMs;
     } catch {}
   }
 
@@ -454,7 +478,16 @@ function createVectorStore({ onStatusChange } = {}) {
 
   async function openVaultDb(vaultPath) {
     const abs = path.resolve(vaultPath);
-    if (currentVault === abs && db) return;
+    if (currentVault === abs && db) {
+      // Se outro processo (ex.: Vault.app) atualizou o .sqlite em disco, recarrega automaticamente
+      let diskNewer = false;
+      try {
+        if (currentDbPath && fs.existsSync(currentDbPath)) {
+          diskNewer = fs.statSync(currentDbPath).mtimeMs > lastDbMtime + 50;
+        }
+      } catch {}
+      if (!diskNewer) return;
+    }
     if (!SQL) SQL = await loadSqlJs();
     if (db) {
       try { db.close(); } catch {}
@@ -485,25 +518,22 @@ function createVectorStore({ onStatusChange } = {}) {
     setMeta('schema_version', SCHEMA_VERSION);
     setMeta('vault_path', abs);
     setMeta('model', DEFAULT_MODEL);
-    try { status.dbSizeBytes = fs.existsSync(currentDbPath) ? fs.statSync(currentDbPath).size : 0; } catch {}
+    try {
+      if (fs.existsSync(currentDbPath)) {
+        const st = fs.statSync(currentDbPath);
+        status.dbSizeBytes = st.size;
+        lastDbMtime = st.mtimeMs;
+      } else {
+        status.dbSizeBytes = 0;
+        lastDbMtime = 0;
+      }
+    } catch {}
     status.dbPath = currentDbPath;
     refreshHotCache();
   }
 
   async function syncVaultInternal(vaultPath, notes, { force = false } = {}) {
     await openVaultDb(vaultPath);
-
-    const embedFn = await loadEmbedder((st) => emitStatus(st));
-    if (!embedFn) {
-      emitStatus({
-        state: 'fallback',
-        engine: embedderMeta.engine,
-        model: embedderMeta.model,
-        dimensions: 0,
-        error: embedderMeta.error,
-      });
-      return getStatus();
-    }
 
     const noteByPath = new Map(notes.map((n) => [n.path, n]));
     let dirtyDb = false;
@@ -523,7 +553,7 @@ function createVectorStore({ onStatusChange } = {}) {
       dirtyDb = true;
     }
 
-    // 2. Identifica apenas notas novas ou alteradas (via SHA-256 do conteúdo!)
+    // 2. Identifica apenas notas novas ou alteradas (via SHA-256) ANTES de carregar o ONNX (economiza ~500 MB RAM na abertura!)
     const toIndex = [];
     for (const note of notes) {
       const raw = `${note.frontmatter || ''}${note.body || ''}`;
@@ -539,13 +569,28 @@ function createVectorStore({ onStatusChange } = {}) {
         persistToDisk();
         refreshHotCache();
       }
+      const savedEngine = getMeta('engine') || embedderMeta.engine || 'onnx-local';
+      const savedDims = Number(getMeta('dimensions')) || embedderMeta.dimensions || DEFAULT_DIMS;
       emitStatus({
         state: 'ready',
-        engine: embedderMeta.engine,
-        model: embedderMeta.model,
-        dimensions: embedderMeta.dimensions,
+        engine: savedEngine,
+        model: getMeta('model') || embedderMeta.model,
+        dimensions: savedDims,
         progress: { done: notes.length, total: notes.length },
         error: null,
+      });
+      return getStatus();
+    }
+
+    // Só carrega o modelo ONNX (~500 MB RAM) se realmente existir nota nova ou editada
+    const embedFn = await loadEmbedder((st) => emitStatus(st));
+    if (!embedFn) {
+      emitStatus({
+        state: 'fallback',
+        engine: embedderMeta.engine,
+        model: embedderMeta.model,
+        dimensions: 0,
+        error: embedderMeta.error,
       });
       return getStatus();
     }
@@ -657,7 +702,8 @@ function createVectorStore({ onStatusChange } = {}) {
       };
     }
 
-    const embedFn = embedderMeta.ready ? await loadEmbedder() : null;
+    // Carrega ONNX sob demanda na primeira busca semântica (lazy) e hiberna após 90s ocioso
+    const embedFn = embedderMeta.engine !== 'fallback-lexical' ? await loadEmbedder() : null;
     const qVec = embedFn ? (await embedFn([`query: ${q}`]))[0] : null;
     const qTerms = stripAccents(q).split(/[^a-z0-9]+/).filter((w) => w.length >= 2);
     const qFull = stripAccents(q);
@@ -790,13 +836,15 @@ function createVectorStore({ onStatusChange } = {}) {
     for (const [p, doc] of hotDocs) {
       if (doc.vector) map.set(p, doc.vector);
     }
+    const savedEngine = getMeta('engine') || embedderMeta.engine || 'onnx-local';
+    const savedDims = Number(getMeta('dimensions')) || embedderMeta.dimensions || DEFAULT_DIMS;
     return {
       vectors: map,
       baseline: vaultBaselineCos,
-      ready: map.size > 0 && embedderMeta.ready,
-      engine: embedderMeta.engine,
-      model: embedderMeta.model,
-      dimensions: embedderMeta.dimensions,
+      ready: map.size > 0 && savedEngine !== 'fallback-lexical',
+      engine: savedEngine,
+      model: getMeta('model') || embedderMeta.model,
+      dimensions: savedDims,
     };
   }
 

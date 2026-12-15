@@ -1,8 +1,12 @@
 // Vault — casca Electron multi-janela com pool pré-aquecido para abertura instantânea de guias.
 const { app, BrowserWindow, Menu, dialog, shell, ipcMain, screen } = require('electron');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { start } = require('./server');
+
+// Em Macs de 8 GB RAM, evita manter uma segunda janela oculta pré-aquecida em memória
+const LOW_RAM_MACHINE = os.totalmem() <= 10 * 1024 * 1024 * 1024;
 
 // Permite o mini som de abertura tocar imediatamente via Web Audio API no macOS.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -113,7 +117,7 @@ function makeBrowserWindow(boundsOpts) {
 }
 
 async function prepareWarmWindow() {
-  if (isQuitting || (warmWin && !warmWin.isDestroyed())) return;
+  if (LOW_RAM_MACHINE || isQuitting || (warmWin && !warmWin.isDestroyed())) return;
   await ensureServer();
   const winId = `warm-${Date.now().toString(36)}-${winSeq++}`;
   const w = makeBrowserWindow({ width: 1080, height: 740 });

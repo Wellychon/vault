@@ -18,10 +18,16 @@ console.warn = writeStderr;
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createVectorStore, calibrateNeuralCosine } = require('./vectordb');
+const { fork } = require('child_process');
 
 // Mantém prioridade de CPU gentil para nunca competir com apps em primeiro plano
 try { os.setPriority(process.pid, 10); } catch {}
+
+function calibrateNeuralCosine(rawCos, baseline = 0.80) {
+  const floor = Math.min(0.84, Math.max(0.72, baseline));
+  const ceil = Math.max(floor + 0.11, 0.945);
+  return Math.max(0, Math.min(1, (rawCos - floor) / (ceil - floor)));
+}
 
 const GENERIC_SYSTEM_FOLDERS = new Set([
   path.resolve(os.homedir()),
@@ -168,34 +174,63 @@ function resolveTargetVault(vaultArg) {
   throw new Error(`Cofre "${vaultArg}" não encontrado. Cofres disponíveis: ${vaults.map((v) => v.name).join(', ')}`);
 }
 
-// Pool de instâncias SQLite VectorStore por caminho de cofre (recarrega automaticamente se Vault.app atualizou o .sqlite)
-const stores = new Map();
+// Worker filho hibernável (sai após 90s ocioso para devolver 100% dos ~530 MB de RAM do ONNX ao macOS)
+let workerChild = null;
+let workerReqId = 1;
+const workerPending = new Map();
+
+function ensureWorker() {
+  if (workerChild && workerChild.connected) return workerChild;
+  const workerPath = path.join(__dirname, 'vector-worker.js');
+  workerChild = fork(workerPath, [], {
+    env: {
+      ...process.env,
+      VAULT_WORKER_IDLE_MS: process.env.VAULT_WORKER_IDLE_MS || '90000',
+    },
+    stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+  });
+  if (workerChild.stderr) {
+    workerChild.stderr.on('data', (d) => process.stderr.write(d));
+  }
+  workerChild.on('message', (msg) => {
+    if (!msg || !msg.id || !workerPending.has(msg.id)) return;
+    const { resolve, reject } = workerPending.get(msg.id);
+    workerPending.delete(msg.id);
+    if (msg.ok) resolve(msg.result);
+    else reject(new Error(msg.error || 'Vector worker error'));
+  });
+  workerChild.on('exit', () => {
+    workerChild = null;
+    for (const [, p] of workerPending) p.reject(new Error('Vector worker exited'));
+    workerPending.clear();
+  });
+  return workerChild;
+}
+
+function callWorker(action, payload) {
+  const w = ensureWorker();
+  return new Promise((resolve, reject) => {
+    const id = workerReqId++;
+    workerPending.set(id, { resolve, reject });
+    w.send({ id, action, payload });
+  });
+}
 
 async function getSyncedStore(vaultPath, { force = false } = {}) {
-  let entry = stores.get(vaultPath);
-  if (entry && !force) {
-    const dbPath = entry.store.getStatus().dbPath;
-    try {
-      if (dbPath && fs.existsSync(dbPath)) {
-        const diskMtime = fs.statSync(dbPath).mtimeMs;
-        if (diskMtime > entry.lastDbMtime + 50) {
-          try { entry.store.close(); } catch {}
-          entry = null;
-        }
-      }
-    } catch {}
-  }
-  if (!entry) {
-    entry = { store: createVectorStore(), lastDbMtime: 0 };
-    stores.set(vaultPath, entry);
-  }
   const notes = readNotesFromVault(vaultPath);
-  await entry.store.syncVault(vaultPath, notes, { force });
-  const dbPath = entry.store.getStatus().dbPath;
-  try {
-    if (dbPath && fs.existsSync(dbPath)) entry.lastDbMtime = fs.statSync(dbPath).mtimeMs;
-  } catch {}
-  return { store: entry.store, notes };
+  await callWorker('syncVault', { vaultPath, notes, opts: { force } });
+  const store = {
+    searchChunks: (query, opts) => callWorker('searchChunks', { vaultPath, query, opts }),
+    buildRagContext: (query, opts) => callWorker('buildRagContext', { vaultPath, query, opts }),
+    getStatus: () => callWorker('getStatus', { vaultPath }),
+    getDocumentVectors: async () => {
+      const b = await callWorker('getDocumentVectors', { vaultPath });
+      const map = new Map();
+      for (const [docPath, arr] of b.vectors || []) map.set(docPath, new Float32Array(arr));
+      return { ...b, vectors: map };
+    },
+  };
+  return { store, notes };
 }
 
 function dotFloat32(a, b) {
@@ -403,7 +438,7 @@ async function handleToolCall(name, args = {}) {
       || notes.find((n) => n.title.toLowerCase().includes(qLower));
     if (!ref) throw new Error(`Note "${queryPath}" not found in vault "${target.name}".`);
 
-    const bundle = store.getDocumentVectors();
+    const bundle = await store.getDocumentVectors();
     const refVec = bundle.vectors.get(ref.path);
     if (!refVec) throw new Error('Vector not available for reference note.');
 
@@ -444,7 +479,7 @@ async function handleToolCall(name, args = {}) {
   if (name === 'vector_status') {
     const target = resolveTargetVault(args.vault);
     const { store } = await getSyncedStore(target.path, { force: Boolean(args.reindex) });
-    const st = store.getStatus();
+    const st = await store.getStatus();
     return JSON.stringify({ vault: target.name, vaultPath: target.path, ...st }, null, 2);
   }
 
@@ -586,6 +621,6 @@ process.stdin.on('data', (chunk) => {
 });
 
 process.stdin.on('end', () => {
-  for (const entry of stores.values()) { try { entry.store.close(); } catch {} }
+  if (workerChild) { try { workerChild.kill(); } catch {} }
   process.exit(0);
 });
